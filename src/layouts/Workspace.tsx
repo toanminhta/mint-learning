@@ -121,7 +121,7 @@ export default function Workspace({ role }: { role: 'teacher' | 'student' | 'adm
           </button>
           {userMenu && <div className="profile-menu">
             {account ? <><span>{account.email}</span><button onClick={() => { void signOut().catch(setError); }}><LogOut size={17} />Đăng xuất</button></>
-              : <Link to="/login">Đăng nhập Google</Link>}
+              : <Link to="/login">Đăng nhập</Link>}
             <Link to="/privacy">Quyền riêng tư</Link><ErrorBox error={error} />
           </div>}
         </div>

@@ -32,7 +32,8 @@ test('MinT Learning database, classroom scope and email outbox', async (t) => {
     const email = 'mint-fixture-' + (name.startsWith('teacher') ? 'teacher' : 'student') + '-' + index + '@gmail.com';
     alumni.set(id,email);
     await db.query('insert into auth.users values($1,$2,now())',[id,email]);
-    await db.query("insert into auth.identities values($1,'google',$2)",[id,{ email, email_verified: name !== 'unverified' }]);
+    const provider = name === 'teacher' ? 'email' : 'google';
+    await db.query('insert into auth.identities values($1,$2,$3)',[id,provider,{ email, email_verified: name !== 'unverified' }]);
   }
   for (const teacher of [ids.teacher, ids.teacher2]) await db.query(
     "insert into mint.profiles(id,email,full_name,role,status) values($1,$2,'Giáo viên kiểm thử','teacher','active')",[teacher,alumni.get(teacher)]);
@@ -64,6 +65,23 @@ test('MinT Learning database, classroom scope and email outbox', async (t) => {
       await call(ids.teacher,'mint_review_enrollment($1,true)',[entry.id]);
     }
   }
+  await t.test('Password sign-in requires a confirmed Gmail and an opted-in teacher profile', async () => {
+    assert.deepEqual(await call(ids.teacher,'mint_session()'),{verified:false});
+    await assert.rejects(call(ids.teacher,'mint_classes()'),/không có quyền/);
+
+    await db.query('update mint.profiles set password_login_enabled=true where id=$1',[ids.teacher]);
+    await db.query('update auth.users set email_confirmed_at=null where id=$1',[ids.teacher]);
+    assert.deepEqual(await call(ids.teacher,'mint_session()'),{verified:false});
+    await db.query('update auth.users set email_confirmed_at=now() where id=$1',[ids.teacher]);
+
+    const teacher = await call(ids.teacher,'mint_session()');
+    assert.equal(teacher.email,alumni.get(ids.teacher));
+    assert.equal(teacher.role,'teacher');
+    assert.equal(teacher.verified,true);
+    assert.deepEqual(await call(ids.teacher,'mint_classes()'),[]);
+    assert.equal((await call(ids.teacher2,'mint_session()')).role,'teacher');
+  });
+
   const classA=await makeClass('7A1',7);
   const classB=await makeClass('7A2',7);
   const classC=await makeClass('8A1',8);

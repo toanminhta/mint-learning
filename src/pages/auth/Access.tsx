@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { FormEvent } from 'react';
 import { ArrowUpRight, CircleHelp, Clock3, LockKeyhole, Settings2, ShieldCheck } from 'lucide-react';
 import { Link, Navigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
@@ -6,7 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Brand, EducationMark } from '../../components/brand';
 import { Button, ErrorBox, Field, Loading, Notice, Panel, TextLink } from '../../components/ui';
-import { signIn, signOut, useSession } from '../../features/authentication/session';
+import { signIn, signInWithPassword, signOut, useSession } from '../../features/authentication/session';
 import { rpc } from '../../lib/api';
 
 export function home(role?: string) {
@@ -21,17 +22,41 @@ export function Login() {
   if (access.failure) return <AccessFrame><ErrorBox error={access.failure} retry={access.refresh} /></AccessFrame>;
   if (access.account?.status === 'active') return <Navigate to={home(access.account.role)} replace />;
   if (access.session && access.account) return <Navigate to="/access" replace />;
+
+  async function passwordLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setError(null);
+    setPending(true);
+    try {
+      await signInWithPassword(String(form.get('email') ?? ''), String(form.get('password') ?? ''));
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setPending(false);
+    }
+  }
+
   return <AccessFrame>
     <h1>Đăng nhập MinT Learning</h1>
-    <p>Dùng tài khoản Gmail đã xác thực để vào lớp hoặc quản lý bài tập.</p>
-    {!access.configured && <Notice>Trang này cần URL và khóa công khai của Supabase để bật đăng nhập Google.</Notice>}
-    {access.session && !access.verified && <Notice>Hãy chọn một địa chỉ Gmail cá nhân đã được Google xác thực.</Notice>}
+    <p>Dùng Gmail đã xác thực để vào lớp hoặc đăng nhập bằng tài khoản giáo viên được cấp.</p>
+    {!access.configured && <Notice>Trang này cần URL và khóa công khai của Supabase để bật đăng nhập.</Notice>}
+    {access.session && !access.verified && <Notice>Hãy dùng Gmail đã xác thực bằng Google hoặc tài khoản giáo viên được cấp quyền.</Notice>}
     {access.callbackError && <Notice>{access.callbackError}</Notice>}
     <ErrorBox error={error} />
     {access.configured && <Button className="login-button" disabled={pending} onClick={() => {
+      setError(null);
       setPending(true);
       void signIn().catch((cause: unknown) => { setError(cause); setPending(false); });
     }}><GoogleMark />Đăng nhập bằng Google<ArrowUpRight size={17} /></Button>}
+    {access.configured && !access.session && <details className="options-disclosure">
+      <summary>Giáo viên đăng nhập bằng mật khẩu</summary>
+      <form className="stack" onSubmit={passwordLogin}>
+        <Field label="Email giáo viên"><input name="email" type="email" autoComplete="username" required /></Field>
+        <Field label="Mật khẩu"><input name="password" type="password" autoComplete="current-password" required /></Field>
+        <Button type="submit" disabled={pending}>Đăng nhập bằng mật khẩu</Button>
+      </form>
+    </details>}
     {!access.configured && <TextLink to="/teacher/imports">Xem trước công cụ đọc tệp</TextLink>}
     {access.session && <Button variant="text" onClick={() => { void signOut().catch(setError); }}>Đăng xuất</Button>}
     <Link className="privacy-link" to="/privacy">Chính sách quyền riêng tư</Link>
@@ -91,7 +116,7 @@ export function Access() {
 }
 export function Setup() {
   return <Panel className="setup-panel" icon={Settings2} title="Cần kết nối Supabase">
-    <p>Cấu hình dự án Supabase và đăng nhập Google để truy cập dữ liệu của lớp.</p>
+    <p>Cấu hình dự án Supabase để đăng nhập và truy cập dữ liệu của lớp.</p>
     <TextLink to="/login">Mở trang đăng nhập</TextLink>
   </Panel>;
 }

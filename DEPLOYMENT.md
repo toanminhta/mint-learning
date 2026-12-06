@@ -77,6 +77,27 @@ on conflict (id) do update
 4. Giáo viên tải lại trang, tạo lớp và gửi mã tham gia cho học sinh. Học sinh đăng nhập bằng Google, điền họ tên và mã, rồi chờ giáo viên phê duyệt.
 5. Giáo viên tải tệp lên và công bố một bài cho lớp. Dùng một học sinh trong lớp đã duyệt và một học sinh lớp khác để xác nhận bài chỉ xuất hiện với đúng lớp.
 
+### Giáo viên đăng nhập bằng mật khẩu
+
+Áp dụng migration `202612060001_teacher_password.sql` cho cơ sở dữ liệu đã cài các migration trước đó. Bật nhà cung cấp **Email** và giữ yêu cầu xác nhận email trong Supabase Auth. Trong **Authentication → Users**, tạo tài khoản cho địa chỉ Gmail của giáo viên và xác nhận địa chỉ đó. Nhập mật khẩu trực tiếp trong Supabase.
+
+Trong SQL Editor, dùng địa chỉ Gmail đã xác nhận và họ tên giáo viên để cấp quyền cho một tài khoản mới.
+
+```sql
+insert into mint.profiles(id,email,full_name,role,status,password_login_enabled)
+select u.id,lower(u.email),'Họ và tên giáo viên','teacher','active',true
+from auth.users u
+where lower(u.email)=lower('TEACHER_GMAIL')
+  and lower(u.email) ~ '^[a-z0-9._+%-]+@gmail[.]com$'
+  and u.email_confirmed_at is not null
+  and exists (select 1 from auth.identities i where i.user_id=u.id and i.provider='email'
+    and lower(i.identity_data->>'email')=lower(u.email))
+on conflict(id) do nothing
+returning email,role,status;
+```
+
+Khi truy vấn trả về `teacher` và `active`, giáo viên có thể chọn **Giáo viên đăng nhập bằng mật khẩu** trên trang đăng nhập.
+
 ## 5. Edge Functions và email
 
 Tạo cấu hình email trong dự án của bạn bằng Resend. Xác thực tên miền của địa chỉ gửi. Địa chỉ nhận là Gmail của giáo viên phụ trách, được xác định từ lớp khi học sinh gửi.

@@ -76,6 +76,12 @@ export async function signIn() {
   } });
   if (error) throw new Error('Chưa thể mở đăng nhập Google.');
 }
+export async function signInWithPassword(email: string, password: string) {
+  const { error } = await client().auth.signInWithPassword({ email: email.trim(), password });
+  if (error?.code === 'email_not_confirmed') throw new Error('Hãy xác nhận email trước khi đăng nhập.');
+  if (error?.code === 'invalid_credentials') throw new Error('Email hoặc mật khẩu không đúng.');
+  if (error) throw new Error('Chưa thể đăng nhập. Vui lòng thử lại.');
+}
 export async function signOut() {
   const { error } = await client().auth.signOut({ scope: 'local' });
   if (error) throw new Error('Không thể đăng xuất. Vui lòng thử lại.');
