@@ -1,0 +1,247 @@
+import { useState } from 'react';
+import { Archive, BookOpenCheck, ClipboardList, Download, FileCheck2, Plus, Send, X } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Button, Confirm, Dialog, Empty, ErrorBox, Field, Loading, Notice, PageHeading, Panel, Status, useToast } from '../../components/ui';
+import { activities, date, difficulties, grades, questionKinds } from '../../lib/domain';
+import type { Activity, ActivityKind, ClassRoom, Grade, Kind, RecipeRow, Roster, SourceFile } from '../../lib/domain';
+import { useData, useRpcAction } from '../../lib/api';
+import { exportExcel } from '../../lib/export';
+
+export const activityIcons = { practice: BookOpenCheck, exam: ClipboardList, assignment: FileCheck2 };
+type ProgressRow = { id: string; full_name: string; class_name: string; state: string; submitted_at: string | null; score: number | null; completed: boolean };
+const teacherLabels = { ...activities, assignment: 'Giao bài tập' };
+const descriptions = {
+  practice: 'Tạo bộ câu hỏi để học sinh tự chọn và luyện tập.',
+  exam: 'Thiết lập đề kiểm tra, thời lượng và lịch công bố kết quả.',
+  assignment: 'Giao bài theo lớp, nhóm hoặc từng học sinh và theo dõi hạn nộp.',
+};
+
+export function TeacherActivities({ kind }: { kind: ActivityKind }) {
+  const [params, setParams] = useSearchParams();
+  const initialSource = params.get('source');
+  const [editor, setEditor] = useState<Activity | 'new' | null>(null);
+  const [confirm, setConfirm] = useState<{ item: Activity; archive: boolean } | null>(null);
+  const [progress, setProgress] = useState<Activity | null>(null);
+  const [releasing, setReleasing] = useState<Activity | null>(null);
+  const result = useData<Activity[]>(['activities', 'teacher', kind], 'mint_activities', { p_kind: kind });
+  const files = useData<SourceFile[]>(['files'], 'mint_files');
+  const classes = useData<ClassRoom[]>(['classes'], 'mint_classes');
+  const roster = useData<Roster>(['roster'], 'mint_roster', {}, kind === 'assignment');
+  const publish = useRpcAction('mint_publish_activity', [['activities'], ['stats'], ['notifications']]);
+  const archive = useRpcAction('mint_archive_activity', [['activities'], ['stats']]);
+  const release = useRpcAction('mint_release_results', [['activities'], ['teacher-attempts']]);
+  const toast = useToast();
+  const Icon = activityIcons[kind];
+  const sourceMatch = files.data?.find((file) => file.versions.some((version) => version.id === initialSource));
+  const active = (result.data ?? []).filter((item) => item.state !== 'archived');
+  const archived = (result.data ?? []).filter((item) => item.state === 'archived');
+  const action = confirm?.archive ? archive : publish;
+  return <div className="page">
+    <PageHeading title={teacherLabels[kind]} action={<Button onClick={() => setEditor('new')}><Plus size={18} />{kind === 'assignment' ? 'Tạo bài giao' : 'Tạo bài mới'}</Button>}>{descriptions[kind]}</PageHeading>
+    {initialSource && <Notice>Nguồn đã chọn từ kho đề. <Button variant="text" onClick={() => setEditor('new')}>Tạo bài từ nguồn này</Button></Notice>}
+    <ErrorBox error={result.error ?? files.error ?? classes.error ?? (kind === 'assignment' ? roster.error : null)} retry={() => {
+      void result.refetch(); void files.refetch(); void classes.refetch(); if (kind === 'assignment') void roster.refetch();
+    }} />
+    {result.isPending && <Loading />}
+    <Panel title={kind === 'assignment' ? 'Danh sách bài giao' : 'Danh sách bài'} icon={Icon}>
+      {result.isSuccess && !active.length && <Empty title="Chưa có bài hiện hành" icon={Icon}
+        action={<Button variant="secondary" onClick={() => setEditor('new')}><Plus size={17} />Tạo bài từ ngân hàng</Button>}>
+        Chọn câu hỏi đã duyệt từ tệp nguồn để tạo bài cho lớp.
+      </Empty>}
+      {active.map((item) => {
+        const opened = +new Date(item.opens_at) <= Date.now();
+        const ended = item.closes_at && +new Date(item.closes_at) <= Date.now();
+        const released = item.kind === 'exam' && ended && +new Date(item.scores_at ?? item.closes_at!) <= Date.now();
+        const canRelease = item.state === 'published' && item.scores_at && +new Date(item.scores_at) > Date.now() &&
+          (item.kind !== 'exam' || ended);
+        return <div className="list-row activity-row" key={item.id}>
+          <div><strong>{item.title}</strong><small>Khối {item.grade} · {item.class_ids.length} lớp · {item.mode === 'random' ? 'Đề ngẫu nhiên' : 'Đề cố định'}</small>
+          <small>Mở {date(item.opens_at)}{item.closes_at ? ' · Hạn ' + date(item.closes_at) : ''}</small></div>
+          <Status tone={item.state === 'draft' ? 'neutral' : ended ? 'neutral' : opened ? 'success' : 'info'}>
+            {item.state === 'draft' ? 'Bản nháp' : released ? 'Đã công bố kết quả' :
+              ended ? item.allow_late ? 'Đang nhận bài muộn' : 'Đã kết thúc' : opened ? 'Đã công bố' : 'Đã lên lịch'}</Status>
+          <div className="row-actions">
+            {item.state === 'draft' && <><Button variant="secondary" onClick={() => setEditor(item)}>Sửa bản nháp</Button>
+              <Button onClick={() => { publish.reset(); setConfirm({ item, archive: false }); }}><Send size={16} />Công bố</Button></>}
+            {item.state === 'published' && <Button variant="secondary" onClick={() => {
+              setEditor({ ...item, id: '', state: 'draft', title: item.title + ' (bản mới)' });
+            }}>Tạo bản sửa</Button>}
+            {item.kind === 'assignment' && item.state === 'published' && <Button variant="secondary" onClick={() => setProgress(item)}>Tiến độ nộp</Button>}
+            {canRelease && <Button variant="secondary" onClick={() => { release.reset(); setReleasing(item); }}>Công bố điểm</Button>}
+            {item.state === 'published' && <Link className="button button-text" to={'/teacher/grading?activity=' + item.id}>Xem bài nộp</Link>}
+            <Button variant="text" onClick={() => { archive.reset(); setConfirm({ item, archive: true }); }} aria-label={'Lưu trữ ' + item.title}><Archive size={17} /></Button>
+          </div>
+        </div>;
+      })}
+    </Panel>
+    {archived.length > 0 && <Panel title="Bài đã lưu trữ" icon={Archive}>
+      {archived.map((item) => <div className="list-row" key={item.id}><strong>{item.title}</strong><Link className="button button-text" to={'/teacher/grading?activity=' + item.id}>Xem bài nộp</Link></div>)}
+    </Panel>}
+    {editor && <ActivityEditor key={editor === 'new' ? kind : editor.id} kind={kind} existing={editor === 'new' ? null : editor}
+      source={sourceMatch ? initialSource : null} rooms={(classes.data ?? []).filter((item) => !item.archived_at)}
+      files={files.data ?? []} roster={roster.data} close={() => setEditor(null)}
+      saved={() => { setEditor(null); setParams({}); toast('Đã lưu bản nháp.'); }} />}
+    {confirm && <Confirm title={confirm.archive ? 'Lưu trữ bài' : 'Công bố cho lớp'} onClose={() => setConfirm(null)} error={action.error} pending={action.isPending}
+      confirmLabel={confirm.archive ? 'Lưu trữ' : 'Công bố'} onConfirm={() => action.mutate({ p_id: confirm.item.id }, {
+        onSuccess: () => { setConfirm(null); toast(confirm.archive ? 'Đã lưu trữ.' : 'Đã công bố cho các lớp đã chọn.'); },
+      })}>
+      {confirm.archive ? 'Dừng nhận lượt mới cho “' + confirm.item.title + '”. Lượt đã mở vẫn giữ nội dung và hạn nộp.'
+        : 'Công bố “' + confirm.item.title + '” cho ' + confirm.item.class_ids.length + ' lớp. Học sinh có thể bắt đầu từ ' + date(confirm.item.opens_at) + '.'}
+    </Confirm>}
+    {progress && <AssignmentProgress item={progress} close={() => setProgress(null)} />}
+    {releasing && <Confirm title="Công bố điểm ngay" onClose={() => setReleasing(null)} pending={release.isPending} error={release.error}
+      confirmLabel="Công bố điểm" onConfirm={() => release.mutate({ p_activity: releasing.id }, {
+        onSuccess: () => { setReleasing(null); toast('Đã công bố điểm.'); },
+      })}>Công bố điểm của “{releasing.title}” theo kết quả chấm hiện tại. Đáp án vẫn theo lịch đã thiết lập.</Confirm>}
+  </div>;
+}
+
+function localDate(input: string | null | undefined): string {
+  if (!input) return '';
+  const dp = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const parts = Object.fromEntries(dp.formatToParts(new Date(input)).map((part) => [part.type, part.value]));
+  return [parts.year, parts.month, parts.day].join('-') + 'T' + parts.hour + ':' + parts.minute;
+}
+function asUtc(input: FormDataEntryValue | null): string | null {
+  return input ? new Date(String(input) + ':00+07:00').toISOString() : null;
+}
+function numberOf(data: FormData, field: string): number | null {
+  const value = data.get(field);
+  return typeof value === 'string' && value !== '' ? Number(value) : null;
+}
+const addOrRemove = (arr: string[], value: string) => arr.includes(value) ? arr.filter((item) => item !== value) : [...arr, value];
+
+function ActivityEditor({ kind, existing, rooms, files, roster, source, close, saved }: {
+  kind: ActivityKind; existing: Activity | null; rooms: ClassRoom[]; files: SourceFile[]; roster?: Roster;
+  source: string | null; close: () => void; saved: () => void;
+}) {
+  const initial = files.find((record) => record.versions.some((version) => version.id === source));
+  const [grade, setGrade] = useState<Grade>(existing?.grade ?? initial?.grade ?? rooms[0]?.grade ?? 6);
+  const [roomIds, setRoomIds] = useState<string[]>(existing?.class_ids ?? initial?.classes.map((room) => room.id) ?? []);
+  const [sourceIds, setSourceIds] = useState<string[]>(existing?.source_ids ?? (source ? [source] : []));
+  const [studentIds, setStudentIds] = useState(existing?.student_ids ?? []);
+  const [mode, setMode] = useState<Activity['mode']>(existing?.mode ?? (kind === 'practice' ? 'random' : 'fixed'));
+  const [recipe, setRecipe] = useState<RecipeRow[]>(existing?.recipe ?? []);
+  const [error, setError] = useState<unknown>(null);
+  const save = useRpcAction('mint_save_activity', [['activities']]);
+  const roomOptions = rooms.filter((room) => room.grade === grade);
+  const allowed = files.filter((record) => !record.archived_at && record.grade === grade && (record.purpose === kind || (record.purpose === 'bank' && kind !== 'exam'))
+    && roomIds.every((id) => record.classes.some((room) => room.id === id)))
+    .flatMap((record) => record.versions.filter((version) => version.status === 'approved').map((version) => ({ id: version.id, label: record.title + ' · Phiên bản ' + version.version })));
+  return <Dialog title={existing?.id ? 'Sửa bản nháp' : 'Tạo ' + activities[kind].toLocaleLowerCase('vi')} close={() => { if (!save.isPending) close(); }} wide>
+    <form className="stack" onSubmit={(event) => {
+      event.preventDefault(); setError(null); const data = new FormData(event.currentTarget);
+      const validSources = sourceIds.filter((id) => allowed.some((item) => item.id === id));
+      const validRooms = roomIds.filter((id) => roomOptions.some((item) => item.id === id));
+      if (!validSources.length || !validRooms.length) { setError(new Error('Chọn lớp và ít nhất một nguồn đã duyệt.')); return; }
+      save.mutate({ p_id: existing?.id || null, p_classes: validRooms, p_sources: validSources,
+        p_students: studentIds.filter((id) => roster?.members.some((student) => student.id === id && validRooms.includes(student.class_id) && student.status === 'active')),
+        p_config: {
+          kind, grade, mode, title: data.get('title'), description: data.get('description'),
+          opens_at: asUtc(data.get('opens')), closes_at: asUtc(data.get('closes')), duration_minutes: numberOf(data, 'duration'),
+          attempt_limit: numberOf(data, 'attempts'), max_score: numberOf(data, 'max_score'), item_count: (mode === 'random' && recipe.length) ? 0 : numberOf(data, 'count'),
+          min_items: numberOf(data, 'min'), max_items: numberOf(data, 'max'), completion_score: numberOf(data, 'completion'),
+          recipe: mode === 'random' ? recipe : [], allowed_kinds: data.getAll('allowed'), shuffle_questions: data.has('shuffle_questions'),
+          shuffle_options: data.has('shuffle_options'), show_questions: data.has('show_questions'), show_answers: data.has('show_answers'), show_explanations: data.has('show_explanations'),
+          allow_late: data.has('late'), allow_question_support: data.has('support'), partial_credit: data.has('partial'),
+          scores_at: asUtc(data.get('score_at')), answers_at: asUtc(data.get('answers_at')),
+        } }, { onSuccess: saved });
+    }}>
+      <Field label="Tên bài"><input name="title" required maxLength={140} defaultValue={existing?.title ?? initial?.title ?? ''} /></Field>
+      <Field label="Hướng dẫn (nếu có)"><textarea name="description" maxLength={1200} rows={2} defaultValue={existing?.description} /></Field>
+      <div className="form-grid two">
+        <Field label="Khối"><select disabled={Boolean(existing?.id)} value={grade} onChange={(event) => {
+          setGrade(Number(event.target.value) as Grade); setRoomIds([]); setSourceIds([]); setStudentIds([]);
+        }}>{grades.map((item) => <option key={item} value={item}>Khối {item}</option>)}</select></Field>
+        <Field label="Cách tạo đề"><select value={mode} onChange={(event) => setMode(event.target.value as Activity['mode'])}>
+          <option value="fixed">Đề cố định</option><option value="random">Đề ngẫu nhiên</option></select></Field>
+      </div>
+      <fieldset className="fieldset"><legend>Phạm vi lớp</legend><div className="check-grid">
+        {roomOptions.map((room) => <label key={room.id} className="check-option"><input type="checkbox" checked={roomIds.includes(room.id)}
+          onChange={() => { setRoomIds(addOrRemove(roomIds, room.id)); setStudentIds([]); }} />{room.name}</label>)}
+        {!roomOptions.length && <small>Chưa có lớp. <Link to="/teacher/classes" onClick={close}>Tạo lớp</Link></small>}
+      </div></fieldset>
+      {kind === 'assignment' && roomIds.length > 0 && <fieldset className="fieldset"><legend>Giao riêng (tùy chọn)</legend>
+        <small>Để trống để giao cho toàn bộ lớp đã chọn.</small><div className="check-grid">
+          {roster?.members.filter((person) => roomIds.includes(person.class_id) && person.status === 'active').map((person) =>
+            <label className="check-option" key={person.id}><input type="checkbox" checked={studentIds.includes(person.id)}
+              onChange={() => setStudentIds(addOrRemove(studentIds, person.id))} />{person.full_name} ({person.class_name})</label>)}
+        </div></fieldset>}
+      <fieldset className="fieldset"><legend>Phiên bản tệp nguồn đã duyệt</legend><div className="check-grid">
+        {allowed.map((item) => <label className="check-option" key={item.id}><input type="checkbox" checked={sourceIds.includes(item.id)}
+          onChange={() => setSourceIds(addOrRemove(sourceIds, item.id))} />{item.label}</label>)}
+        {!allowed.length && <small>Chưa có nguồn đúng loại, khối và phạm vi lớp. <Link to="/teacher/imports" onClick={close}>Mở kho đề</Link></small>}
+      </div></fieldset>
+      <div className="form-grid three">
+        <Field label="Số câu cố định" hint={kind === 'practice' && mode === 'random' ? 'Để trống để học sinh tự chọn.' : 'Để trống để dùng tất cả câu đủ điều kiện.'}>
+          <input disabled={mode === 'random' && recipe.length > 0} type="number" name="count" min="1" max="100" defaultValue={existing?.item_count || ''} /></Field>
+        <Field label="Số lượt được làm" hint={kind !== 'exam' ? '0 để không giới hạn.' : undefined}>
+          <input type="number" name="attempts" min={kind === 'exam' ? 1 : 0} max="100" defaultValue={existing?.attempt_limit ?? (kind === 'practice' ? 0 : 1)} required /></Field>
+        <Field label="Điểm tối đa"><input type="number" name="max_score" min=".01" max="1000" step=".01" defaultValue={existing?.max_score ?? 10} required /></Field>
+      </div>
+      {kind === 'practice' && <div className="form-grid two">
+        <Field label="Số câu tối thiểu"><input type="number" name="min" min="1" max="100" defaultValue={existing?.min_items ?? 1} /></Field>
+        <Field label="Số câu tối đa"><input type="number" name="max" min="1" max="100" defaultValue={existing?.max_items ?? 100} /></Field>
+      </div>}
+      {kind === 'assignment' && <Field label="Điểm tối thiểu để hoàn thành" hint="Để trống nếu chỉ cần nộp bài."><input type="number" name="completion" min="0" step=".01" defaultValue={existing?.completion_score ?? ''} /></Field>}
+      <details className="options-disclosure" open={undefined}><summary>Cấu trúc câu hỏi</summary><div className="stack">
+        <fieldset className="fieldset"><legend>Dạng câu được phép</legend><small>Để trống để sử dụng mọi dạng.</small><div className="check-grid">
+          {Object.entries(questionKinds).map(([key, name]) => <label key={key} className="check-option"><input name="allowed" type="checkbox" value={key} defaultChecked={existing?.allowed_kinds.includes(key as Kind)} />{name}</label>)}
+        </div></fieldset>
+        {mode === 'random' && <>
+          {recipe.map((row, index) => <div key={index} className="recipe-row">
+            <Field label="Dạng"><select value={row.kind ?? ''} onChange={(event) => setRecipe(recipe.map((item, i) => i === index ? { ...item, kind: (event.target.value || undefined) as RecipeRow['kind'] } : item))}>
+              <option value="">Mọi dạng</option>{Object.entries(questionKinds).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></Field>
+            <Field label="Độ khó"><select value={row.difficulty ?? ''} onChange={(event) => setRecipe(recipe.map((item, i) => i === index ? { ...item, difficulty: (event.target.value || undefined) as RecipeRow['difficulty'] } : item))}>
+              <option value="">Mọi độ khó</option>{Object.entries(difficulties).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></Field>
+            <Field label="Số câu"><input type="number" min="1" max="100" value={row.count} onChange={(event) => setRecipe(recipe.map((item, i) => i === index ? { ...item, count: Number(event.target.value) } : item))} required /></Field>
+            <Button variant="text" aria-label="Bỏ nhóm câu" onClick={() => setRecipe(recipe.filter((_, i) => i !== index))}><X size={18} /></Button>
+          </div>)}
+          <Button variant="secondary" onClick={() => setRecipe([...recipe, { kind: 'single', count: 1 }])}><Plus size={16} />Thêm nhóm theo dạng hoặc độ khó</Button>
+        </>}
+      </div></details>
+      <fieldset className="fieldset"><legend>Lịch làm bài và công bố (UTC+7)</legend><div className="form-grid three">
+        <Field label="Mở bài"><input type="datetime-local" name="opens" defaultValue={localDate(existing?.opens_at)} /></Field>
+        <Field label={kind === 'assignment' ? 'Hạn nộp' : 'Đóng bài'}><input type="datetime-local" name="closes" required={kind !== 'practice'} defaultValue={localDate(existing?.closes_at)} /></Field>
+        <Field label="Thời lượng (phút)"><input type="number" name="duration" min="1" max="300" required={kind === 'exam'} defaultValue={existing?.duration_minutes ?? ''} /></Field>
+        <Field label="Công bố điểm"><input type="datetime-local" name="score_at" defaultValue={localDate(existing?.scores_at)} /></Field>
+        <Field label="Công bố đáp án"><input type="datetime-local" name="answers_at" defaultValue={localDate(existing?.answers_at)} /></Field>
+      </div><small>Bài kiểm tra chỉ có thể công bố điểm và đáp án sau giờ đóng bài.</small></fieldset>
+      <div className="check-grid">
+        {([
+          ['shuffle_questions', 'Đảo thứ tự câu', existing?.shuffle_questions ?? mode === 'random'],
+          ['shuffle_options', 'Đảo phương án trắc nghiệm', existing?.shuffle_options ?? mode === 'random'],
+          ['partial', 'Tính điểm từng mệnh đề hoặc cặp ghép', existing?.partial_credit ?? true],
+          ['show_questions', 'Cho xem lại câu hỏi đã làm', existing?.show_questions ?? kind !== 'exam'],
+          ['show_answers', 'Cho xem lại đáp án', existing?.show_answers ?? kind === 'practice'],
+          ['show_explanations', 'Cho xem lời giải', existing?.show_explanations ?? kind === 'practice'],
+          ['support', 'Cho hỏi về từng câu trong lúc làm', existing?.allow_question_support ?? kind !== 'exam'],
+          ...(kind === 'assignment' ? [['late', 'Nhận bài sau hạn nộp', existing?.allow_late ?? false] as const] : []),
+        ] as const).map(([key, name, on]) => <label className="check-option" key={key}><input name={key} type="checkbox" defaultChecked={on} />{name}</label>)}
+      </div>
+      <ErrorBox error={error ?? save.error} />
+      <div className="form-actions"><Button variant="secondary" onClick={close} disabled={save.isPending}>Hủy</Button>
+        <Button type="submit" disabled={save.isPending}>{save.isPending ? 'Đang lưu…' : 'Lưu bản nháp'}</Button></div>
+    </form>
+  </Dialog>;
+}
+
+function AssignmentProgress({ item, close }: { item: Activity; close: () => void }) {
+  const [onlyOpen, setOnlyOpen] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const data = useData<ProgressRow[]>(['assignment-progress', item.id], 'mint_assignment_progress', { p_id: item.id });
+  const rows = (data.data ?? []).filter((row) => !onlyOpen || !row.completed);
+  return <Dialog title={'Tiến độ · ' + item.title} wide close={close}>
+    <div className="table-tools"><label className="check-option"><input type="checkbox" checked={onlyOpen} onChange={(event) => setOnlyOpen(event.target.checked)} />Chỉ học sinh chưa hoàn thành</label>
+      <Button variant="secondary" disabled={!rows.length} onClick={() => {
+        void exportExcel('tien-do-giao-bai', [['Họ tên', 'Lớp', 'Trạng thái', 'Lượt nộp', 'Điểm'], ...rows.map((row) => [
+          row.full_name, row.class_name, row.state, date(row.submitted_at), row.score,
+        ])]).catch(setError);
+      }}><Download size={17} />Xuất Excel</Button></div>
+    <ErrorBox error={data.error ?? error} retry={data.error ? () => void data.refetch() : undefined} />
+    {data.isPending && <Loading />}{data.isSuccess && !rows.length && <Empty title="Chưa có học sinh phù hợp" />}
+    {rows.map((row) => <div className="list-row" key={row.id}><div><strong>{row.full_name}</strong><small>{row.class_name} · {date(row.submitted_at)}</small></div>
+      <Status tone={row.completed ? 'success' : 'warning'}>{row.state}</Status><span>{row.score ?? '—'}</span></div>)}
+  </Dialog>;
+}

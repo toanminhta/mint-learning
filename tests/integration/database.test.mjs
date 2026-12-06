@@ -1,0 +1,250 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { localPostgres } from './local-postgres.mjs';
+
+test('SQL Editor bootstrap installs a private database and protects an existing install', async (t) => {
+  const db = await localPostgres({ bootstrap: true });
+  t.after(() => db.close());
+  const tables = await db.query("select rowsecurity from pg_tables where schemaname='mint'");
+  assert.ok(tables.rows.length > 0 && tables.rows.every((table) => table.rowsecurity));
+  const privacy = await db.query(`select
+    has_schema_privilege('authenticated', 'mint', 'usage') as direct_access,
+    has_function_privilege('anon', 'public.mint_session()', 'execute') as anonymous_login,
+    has_function_privilege('authenticated', 'public.mint_session()', 'execute') as authenticated_login`);
+  assert.deepEqual(privacy.rows[0], { direct_access: false, anonymous_login: false, authenticated_login: true });
+  const buckets = await db.query("select id, public from storage.buckets where id like 'mint-%' order by id");
+  assert.deepEqual(buckets.rows, ['mint-answers', 'mint-assets', 'mint-source', 'mint-support'].map((id) => ({ id, public: false })));
+
+  const sql = await readFile(new URL('../../supabase/bootstrap.sql', import.meta.url), 'utf8');
+  await assert.rejects(db.exec(sql), /Schema mint đã tồn tại/);
+  await db.exec('rollback');
+  assert.deepEqual((await db.query('select id from mint.grades order by id')).rows.map(({ id }) => id), [6, 7, 8, 9]);
+});
+
+test('MinT Learning database, classroom scope and email outbox', async (t) => {
+  const db = await localPostgres();
+  t.after(() => db.close());
+  const ids = Object.fromEntries(['teacher','teacher2','student','sameGrade','otherGrade','pending','unverified'].map((name) => [name,randomUUID()]));
+  const alumni = new Map();
+  for (const [index, [name, id]] of Object.entries(ids).entries()) {
+    const email = 'mint-fixture-' + (name.startsWith('teacher') ? 'teacher' : 'student') + '-' + index + '@gmail.com';
+    alumni.set(id,email);
+    await db.query('insert into auth.users values($1,$2,now())',[id,email]);
+    await db.query("insert into auth.identities values($1,'google',$2)",[id,{ email, email_verified: name !== 'unverified' }]);
+  }
+  for (const teacher of [ids.teacher, ids.teacher2]) await db.query(
+    "insert into mint.profiles(id,email,full_name,role,status) values($1,$2,'Giáo viên kiểm thử','teacher','active')",[teacher,alumni.get(teacher)]);
+
+  async function as(role,id,sql,params=[]) {
+    await db.exec('set role '+role);
+    try {
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)",[id ?? '']);
+      return await db.query(sql,params);
+    } finally {
+      await db.exec('reset role');
+    }
+  }
+  async function call(id,expression,params=[],role='authenticated') {
+    const result=await as(role,id,'select public.'+expression+' as data',params);
+    return result.rows[0]?.data;
+  }
+  async function makeClass(name,grade) {
+    return call(ids.teacher,'mint_save_class($1,$2::smallint)',[name,grade]);
+  }
+  async function enroll(student,id,approve=true) {
+    const list=await call(ids.teacher,'mint_classes()');
+    const row=list.find((item)=>item.id===id);
+    const result=await call(student,'mint_enroll($1,$2)',['Học sinh kiểm thử',row.code]);
+    assert.equal(result.ok,true);
+    if (approve) {
+      const roster=await call(ids.teacher,'mint_roster()');
+      const entry=roster.requests.find((item)=>item.student_id===student);
+      await call(ids.teacher,'mint_review_enrollment($1,true)',[entry.id]);
+    }
+  }
+  const classA=await makeClass('7A1',7);
+  const classB=await makeClass('7A2',7);
+  const classC=await makeClass('8A1',8);
+
+  await t.test('Google identity, pending account, locked account and role assignment',async ()=>{
+    assert.deepEqual(await call(ids.unverified,'mint_session()'),{verified:false});
+    await enroll(ids.pending,classA,false);
+    assert.equal((await call(ids.pending,'mint_session()')).status,'pending');
+    await assert.rejects(call(ids.pending,'mint_activities()'),/không có quyền/);
+    await assert.rejects(call(ids.pending,"mint_admin_teacher('nobody@gmail.com','Test',true)"),/không có quyền/);
+    await enroll(ids.student,classA);
+    await enroll(ids.sameGrade,classB);
+    await enroll(ids.otherGrade,classC);
+    await call(ids.teacher,"mint_manage_student($1,'lock')",[ids.student]);
+    await assert.rejects(call(ids.student,'mint_attempt_history()'),/không có quyền/);
+    await call(ids.teacher,"mint_manage_student($1,'unlock')",[ids.student]);
+    const me=await call(ids.student,'mint_session()');
+    assert.equal(me.email,alumni.get(ids.student));
+    assert.equal(me.grade,7);
+    assert.equal(me.role,'student');
+  });
+
+  const question = (i,kind='single') => ({
+    prompt:'Câu kiểm thử số '+i,kind,difficulty:'recognition',points:1,
+    options:kind==='single'?['Dòng A','Dòng B','Dòng C','Dòng D']:[],right:[],
+    answer:kind==='single'?'1':kind==='number'?'1.25':null,tolerance:kind==='number'?0.05:0,unit:kind==='number'?'m':'',
+    explanation:'Giải thích trong tệp kiểm thử',rubric:kind==='essay'?'Tiêu chí kiểm thử':'',assets:[],issues:[],
+  });
+  async function register(kind,title,grade,room) {
+    const version=await call(ids.teacher,
+      "mint_register_file('input.txt',$1,$2::smallint,'science','Chủ đề kiểm thử',$3,'recognition',24,$4::uuid[])",
+      [title,grade,kind,[room]]);
+    await as('authenticated',ids.teacher,"insert into storage.objects values('mint-source',$1,'{\"size\":24}')",[version.path]);
+    return version;
+  }
+  async function stage(version,items) {
+    await call(ids.teacher,'mint_stage_file($1,$2)',[version.id,JSON.stringify(items.map((data,index)=>({ordinal:index+1,source:'Câu '+(index+1),data})))]);
+    return (await call(ids.teacher,'mint_review_file($1)',[version.id])).items;
+  }
+  async function approve(version,items) {
+    return call(ids.teacher,'mint_confirm_file($1,$2)',[version.id,JSON.stringify(items.map((i)=>({id:i.id,include:true,data:i.draft})))]);
+  }
+  async function activity(kind,title,grade,room,source,extra={}) {
+    const now=Date.now();
+    const config={kind,title,grade,mode:kind==='practice'?'random':'fixed',opens_at:new Date(now-10000).toISOString(),
+      ...(kind==='exam'?{ closes_at:new Date(now+3600000).toISOString(),duration_minutes:20 }:{}),
+      ...(kind==='practice'?{min_items:1,max_items:5,show_answers:true,show_explanations:true,shuffle_options:true}:{}),...extra};
+    return call(ids.teacher,'mint_save_activity(null,$1,$2::uuid[],$3::uuid[])',[config,[room],[source.id]]);
+  }
+
+  let practice; let attempt; let exam; let examAttempt; let examQuestion; let duplicateVersion;
+  await t.test('empty bank, private Storage, review and source provenance',async ()=>{
+    assert.deepEqual(await call(ids.student,'mint_activities()'),[]);
+    assert.deepEqual(await call(ids.teacher,'mint_questions()'),[]);
+    const source=await register('practice','Nguồn tự luyện',7,classA);
+    const incoming=await stage(source,[question(1),question(2,'number'),question(3,'essay')]);
+    assert.equal(incoming.length,3);
+    const studentRead=await as('authenticated',ids.student,'select name from storage.objects where name=$1',[source.path]);
+    assert.equal(studentRead.rows.length,0);
+    await assert.rejects(as('authenticated',ids.student,"insert into storage.objects values('mint-source','other','{}')"),/row-level security/);
+    assert.equal((await as('authenticated',ids.teacher,'select name from storage.objects where name=$1',[source.path])).rows.length,1);
+    assert.equal((await as('authenticated',ids.teacher2,'select name from storage.objects where name=$1',[source.path])).rows.length,0);
+    await assert.rejects(as('authenticated',ids.student,'select * from mint.question_answer_keys'),/permission denied/);
+    await assert.rejects(call(ids.teacher2,'mint_review_file($1)',[source.id]),/phạm vi/);
+    await assert.rejects(activity('practice','Chưa duyệt',7,classA,source),/phải được duyệt/);
+    await assert.rejects(approve(source,[{...incoming[0],draft:{...incoming[0].draft,answer:null}},...incoming.slice(1)]),/đáp án hợp lệ/);
+    assert.equal((await call(ids.teacher,'mint_questions()')).length,0);
+    assert.equal(await approve(source,incoming),3);
+    assert.equal(await approve(source,incoming),3);
+    const bank=await call(ids.teacher,'mint_questions($1)',[source.id]);
+    assert.ok(bank.every((item)=>item.source_id===source.source_id));
+    duplicateVersion=await register('practice','Bản trùng',7,classA);
+    const duplicates=await stage(duplicateVersion,[question(1)]);
+    assert.match(duplicates[0].draft.issues.join(' '),/trùng/);
+    practice=await activity('practice','Bài luyện tập',7,classA,source);
+    assert.deepEqual(await call(ids.student,'mint_activities()'),[]);
+    await assert.rejects(call(ids.student,'mint_start_attempt($1)',[practice]),/phạm vi/);
+    await call(ids.teacher,'mint_publish_activity($1)',[practice]);
+    await call(ids.teacher,'mint_publish_activity($1)',[practice]);
+  });
+
+  await t.test('random practice count, fixed versions, time, grading and idempotent submit', async ()=>{
+    assert.equal((await call(ids.student,'mint_activities()')).length,1);
+    assert.deepEqual(await call(ids.sameGrade,'mint_activities()'),[]);
+    assert.deepEqual(await call(ids.otherGrade,'mint_activities()'),[]);
+    await assert.rejects(call(ids.sameGrade,'mint_start_attempt($1)',[practice]),/phạm vi/);
+    await assert.rejects(call(ids.student,'mint_start_attempt($1,4)',[practice]),/hiện có 3/);
+    await assert.rejects(call(ids.student,'mint_start_attempt($1,3,null,null,null,$2)',[practice,{single:2,number:1}]),/hiện có 1 câu/);
+    attempt=await call(ids.student,'mint_start_attempt($1,3,null,null,null,$2)',[practice,{single:1,number:1,essay:1}]);
+    assert.equal(await call(ids.student,'mint_start_attempt($1,3)',[practice]),attempt);
+    let paper=await call(ids.student,'mint_attempt($1)',[attempt]);
+    assert.equal(paper.questions.length,3);
+    assert.equal(new Set(paper.questions.map((q)=>q.prompt)).size,3);
+    assert.ok(paper.questions.every((q)=>q.expected===null));
+    const selected=paper.questions.find((q)=>q.kind==='single');
+    const numeric=paper.questions.find((q)=>q.kind==='number');
+    const essay=paper.questions.find((q)=>q.kind==='essay');
+    assert.deepEqual(await call(ids.student,'mint_save_answer($1,$2,$3)',[attempt,selected.id,'"1"']),{revision:1});
+    assert.deepEqual(await call(ids.student,'mint_save_answer($1,$2,$3)',[attempt,selected.id,'"1"']),{revision:1});
+    assert.equal((await call(ids.student,'mint_save_answer($1,$2,$3)',[attempt,selected.id,'"0"'])).conflict,true);
+    await call(ids.student,'mint_save_answer($1,$2,$3)',[attempt,numeric.id,{value:'1,27',unit:'m'}]);
+    await call(ids.student,'mint_save_answer($1,$2,$3)',[attempt,essay.id,'"Nội dung tự luận kiểm thử"']);
+    const original=(await call(ids.teacher,'mint_questions()')).find((q)=>q.kind==='single');
+    await call(ids.teacher,'mint_edit_question($1,$2,$3)',[original.id,original.revision,{...original,prompt:'Phiên bản mới'}]);
+    paper=await call(ids.student,'mint_attempt($1)',[attempt]);
+    const retained=paper.questions.find((q)=>q.id===selected.id);
+    assert.equal(retained.prompt,selected.prompt);
+    assert.deepEqual(retained.options,selected.options);
+    assert.equal(retained.answer,'1');
+    await assert.rejects(call(ids.sameGrade,'mint_attempt($1)',[attempt]),/không thuộc quyền/);
+    await call(ids.student,'mint_submit_attempt($1)',[attempt]);
+    await call(ids.student,'mint_submit_attempt($1)',[attempt]);
+    paper=await call(ids.student,'mint_attempt($1)',[attempt]);
+    assert.equal(paper.status,'submitted');
+    assert.equal(paper.result.correct,2);
+    assert.equal(paper.result.pending,1);
+    assert.equal(paper.questions.find((q)=>q.id===selected.id).expected,'1');
+    await assert.rejects(call(ids.student,"mint_grade_essay($1,1,'test')",[essay.id]),/không có quyền/);
+    await call(ids.teacher,"mint_grade_essay($1,1,'Đạt')",[essay.id]);
+    paper=await call(ids.student,'mint_attempt($1)',[attempt]);
+    assert.equal(paper.result.score,10);
+    assert.equal(paper.result.pending,0);
+    assert.equal(paper.questions.find((q)=>q.id===essay.id).feedback,'Đạt');
+    assert.equal((await call(ids.teacher,'mint_statistics()')).summary.submissions,1);
+  });
+
+  await t.test('official exam is private, honors opening and deadline, and locks keys', async ()=>{
+    const version=await register('exam','Đề chính thức',7,classA);
+    const items=await stage(version,[question(7)]);
+    await approve(version,items);
+    await assert.rejects(activity('practice','Không dùng được',7,classA,version),/phải được duyệt, đúng loại/);
+    const future=await activity('exam','Chưa mở',7,classA,version,{opens_at:new Date(Date.now()+60000).toISOString()});
+    await call(ids.teacher,'mint_publish_activity($1)',[future]);
+    await assert.rejects(call(ids.student,'mint_start_attempt($1)',[future]),/chưa mở/);
+    exam=await activity('exam','Đề kiểm tra',7,classA,version,{show_questions:true,show_answers:true,allow_question_support:false});
+    await call(ids.teacher,'mint_publish_activity($1)',[exam]);
+    examAttempt=await call(ids.student,'mint_start_attempt($1)',[exam]);
+    const paper=await call(ids.student,'mint_attempt($1)',[examAttempt]);
+    assert.equal(paper.can_ask,false);
+    assert.ok(paper.deadline_at);
+    assert.equal(paper.questions[0].expected,null);
+    examQuestion=paper.questions[0].id;
+    await db.query("update mint.exam_attempts set deadline_at=now()-interval '1 second' where id=$1",[examAttempt]);
+    const saved=await call(ids.student,'mint_save_answer($1,$2,$3)',[examAttempt,paper.questions[0].id,'"1"']);
+    assert.equal(saved.closed,true);
+    const submitted=await call(ids.student,'mint_attempt($1)',[examAttempt]);
+    assert.equal(submitted.status,'submitted');
+    assert.equal(submitted.result,null);
+    assert.deepEqual(submitted.questions,[]);
+    await assert.rejects(call(ids.student,'mint_start_attempt($1)',[exam]),/hết số lượt/);
+  });
+
+  await t.test('email recipient and Reply-To are bound, retry safe, rate limited',async ()=>{
+    const key=randomUUID();
+    const args=[ids.student,key,'Câu hỏi trong lượt làm','Nhờ kiểm tra nội dung này',null];
+    const expr='mint_reserve_support($1,$2,$3,$4,$5)';
+    await assert.rejects(call(ids.student,expr,args),/permission denied/);
+    const task=await call(null,expr,args,'service_role');
+    assert.equal(task.status,'queued');
+    assert.equal((await call(null,expr,args,'service_role')).id,task.id);
+    await assert.rejects(call(null,expr,[...args.slice(0,3),'Nội dung khác',null],'service_role'),/đã dùng/);
+    await assert.rejects(call(null,expr,[ids.student,randomUUID(),'Câu thi','Câu hỏi giữa giờ',examQuestion],'service_role'),/chưa khả dụng/);
+    let jobs=await call(null,'mint_claim_email($1)',[task.id],'service_role');
+    assert.equal(jobs.length,1);
+    assert.equal(jobs[0].recipient,alumni.get(ids.teacher));
+    assert.equal(jobs[0].reply_to,alumni.get(ids.student));
+    assert.equal((await call(null,'mint_claim_email($1)',[task.id],'service_role')).length,0);
+    await call(null,"mint_finish_email($1,$2,null,true,'resend_429')",[task.id,jobs[0].token],'service_role');
+    assert.equal((await call(ids.student,'mint_support_history()'))[0].status,'queued');
+    await db.query("update mint.email_outbox set next_at=now() where request_id=$1",[task.id]);
+    jobs=await call(null,'mint_claim_email($1)',[task.id],'service_role');
+    assert.equal(jobs[0].id,task.id);
+    await call(null,"mint_finish_email($1,$2,'mock-accepted-id',false,null)",[task.id,jobs[0].token],'service_role');
+    assert.equal((await call(ids.student,'mint_support_history()'))[0].status,'sent');
+    assert.equal((await call(ids.sameGrade,'mint_support_history()')).length,0);
+    for(let i=0;i<2;i++) await call(null,expr,[ids.student,randomUUID(),'Thắc mắc','Kiểm tra giới hạn gửi',null],'service_role');
+    assert.equal((await call(null,expr,[ids.student,randomUUID(),'Thắc mắc','Kiểm tra giới hạn gửi',null],'service_role')).rate_limited,true);
+    assert.equal((await call(null,'mint_maintenance()',[],'service_role')).finalized,0);
+    assert.ok((await call(ids.student,'mint_notifications()')).some((notice)=>notice.link==='/student/support'));
+    await db.query("update mint.activities set closes_at=now()-interval '1 second' where id=$1",[exam]);
+    const afterClose=await call(ids.student,'mint_attempt($1)',[examAttempt]);
+    assert.equal(afterClose.questions[0].expected,'1');
+  });
+});

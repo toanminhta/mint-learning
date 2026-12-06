@@ -1,0 +1,27 @@
+project_id = "mint-learning"
+
+[api]
+enabled = true
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173/"
+additional_redirect_urls = ["http://127.0.0.1:5173/"]
+enable_signup = true
+enable_anonymous_sign_ins = false
+
+[auth.email]
+enable_signup = false
+
+[auth.external.google]
+enabled = false
+client_id = "env(GOOGLE_CLIENT_ID)"
+secret = "env(GOOGLE_CLIENT_SECRET)"
+
+[functions.send-support-request]
+verify_jwt = false
+
+[functions.process-email-outbox]
+verify_jwt = false
