@@ -7,7 +7,7 @@ import { useSession } from '../../features/authentication/session';
 import { clearAttemptDraft, useAttemptSync } from '../../features/examinations/useAttemptSync';
 import { useAskTeacher } from '../../features/support/Support';
 import { rpc, upload, useData, useRpcAction } from '../../lib/api';
-import { activities, countFormat, date, isAnswered, questionKinds } from '../../lib/domain';
+import { activities, countFormat, date, examSections, isAnswered, questionKinds } from '../../lib/domain';
 import type { Answer, Attempt, AttemptQuestion } from '../../lib/domain';
 
 export function AttemptPage({ id, teacher = false }: { id: string; teacher?: boolean }) {
@@ -74,6 +74,10 @@ function AttemptWork({ attempt, accountId, refresh }: { attempt: Attempt; accoun
   const answer = values?.answer ?? null;
   const asset = values?.asset ?? null;
   const book = bookmarks.includes(target.id);
+  const sections = attempt.sectioned ? Object.entries(examSections).map(([id, section]) => ({
+    id, label: section.label, questions: attempt.questions.filter((question) => section.kinds.some((kind) => kind === question.kind)),
+  })).filter((section) => section.questions.length) : [{ id: 'all', label: '', questions: attempt.questions }];
+  const sectionLabel = sections.find((section) => section.questions.includes(target))?.label;
   const attach = (file: File) => {
     setError(null); setUploading(true);
     void cleanImage(file).then(async ({ data, extension }) => {
@@ -109,7 +113,8 @@ function AttemptWork({ attempt, accountId, refresh }: { attempt: Attempt; accoun
         <Button variant="text" onClick={() => { sync.resolveConflict(false); window.location.reload(); }}>Dùng bản đã lưu</Button></div></Notice>}
     <ErrorBox error={!confirm ? error ?? sync.error : sync.error} retry={sync.error && !sync.offline ? () => void sync.flush() : undefined} />
     <div className="attempt-grid">
-      <Panel title={'Câu ' + target.position} description={questionKinds[target.kind] + ' · ' + countFormat.format(target.points) + ' điểm'}
+      <Panel title={'Câu ' + target.position} description={(sectionLabel && sectionLabel !== questionKinds[target.kind] ? sectionLabel + ' · ' : '')
+        + questionKinds[target.kind] + ' · ' + countFormat.format(target.points) + ' điểm'}
         action={<Button variant="text" aria-pressed={book} onClick={() => setBookmarks((old) => book ? old.filter((value) => value !== target.id) : [...old, target.id])}>
           <Bookmark size={18} fill={book ? 'currentColor' : 'none'} />{book ? 'Đã đánh dấu' : 'Đánh dấu'}</Button>}>
         <div className="problem"><MathText value={target.prompt} /></div>
@@ -130,14 +135,18 @@ function AttemptWork({ attempt, accountId, refresh }: { attempt: Attempt; accoun
         </div>
       </Panel>
       <Panel title="Danh sách câu" icon={ClipboardCheck} className="question-navigation">
-        <div className="question-grid">{attempt.questions.map((question, i) => {
-          const done = isAnswered(sync.visible[question.id]?.answer ?? null, sync.visible[question.id]?.asset);
-          const marked = bookmarks.includes(question.id);
-          return <button type="button" key={question.id} disabled={uploading}
-            className={'question-jump' + (done ? ' is-answered' : '') + (marked ? ' is-marked' : '') + (index === i ? ' is-current' : '')}
-            aria-current={index === i ? 'step' : undefined} aria-label={'Câu ' + question.position + (done ? ', đã trả lời' : ', chưa trả lời') + (marked ? ', đã đánh dấu' : '')}
-            onClick={() => setIndex(i)}>{question.position}</button>;
-        })}</div>
+        <div className="stack">{sections.map((section) => <div key={section.id}>
+          {section.label && <h3 className="exam-navigation-part">{section.label}</h3>}
+          <div className="question-grid">{section.questions.map((question) => {
+            const i = question.position - 1;
+            const done = isAnswered(sync.visible[question.id]?.answer ?? null, sync.visible[question.id]?.asset);
+            const marked = bookmarks.includes(question.id);
+            return <button type="button" key={question.id} disabled={uploading}
+              className={'question-jump' + (done ? ' is-answered' : '') + (marked ? ' is-marked' : '') + (index === i ? ' is-current' : '')}
+              aria-current={index === i ? 'step' : undefined} aria-label={'Câu ' + question.position + (done ? ', đã trả lời' : ', chưa trả lời') + (marked ? ', đã đánh dấu' : '')}
+              onClick={() => setIndex(i)}>{question.position}</button>;
+          })}</div>
+        </div>)}</div>
         <p>{attempt.questions.length - complete} câu còn bỏ trống</p>
         <Button disabled={locked || sync.offline || uploading} onClick={() => { setError(null); setConfirm(true); }}><Send size={16} />Nộp bài</Button>
       </Panel>
