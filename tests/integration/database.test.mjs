@@ -234,6 +234,89 @@ test('MinT Learning database, classroom scope and email outbox', async (t) => {
     await assert.rejects(call(ids.student,'mint_start_attempt($1)',[exam]),/hết số lượt/);
   });
 
+  await t.test('exam sections fill each file quota, keep section order and route essays to the teacher', async () => {
+    const fileA = await register('exam', 'Bài 16', 7, classA);
+    const fileB = await register('exam', 'Bài 10', 7, classA);
+    const differentClass = await register('exam', 'Nguồn lớp khác', 7, classB);
+    await approve(fileA, await stage(fileA, [
+      question(21), question(22), question(23), question(24, 'number'),
+      { ...question(25, 'statements'), options: ['Mệnh đề A', 'Mệnh đề B', 'Mệnh đề C', 'Mệnh đề D'], answer: ['true', 'false', 'true', 'false'] },
+    ]));
+    await approve(fileB, await stage(fileB, [
+      question(31), question(32), question(33, 'essay'),
+      { ...question(34, 'boolean'), answer: 'true' },
+      { ...question(35, 'text'), answer: ['Dòng trả lời'] },
+    ]));
+    await approve(differentClass, await stage(differentClass, [question(41)]));
+
+    const plan = [
+      { section: 'written', kind: 'essay', file_version_id: fileB.id, count: 1 },
+      { section: 'multiple_choice', file_version_id: fileA.id, count: 2 },
+      { section: 'true_false', kind: 'statements', file_version_id: fileA.id, count: 1 },
+      { section: 'multiple_choice', file_version_id: fileB.id, count: 1 },
+      { section: 'written', kind: 'number', file_version_id: fileA.id, count: 1 },
+      { section: 'true_false', file_version_id: fileB.id, count: 1 },
+      { section: 'written', kind: 'text', file_version_id: fileB.id, count: 1 },
+    ];
+    const now = Date.now();
+    const config = {
+      kind: 'exam', grade: 7, title: 'Đề theo tệp', mode: 'exam_by_file', duration_minutes: 20,
+      opens_at: new Date(now - 10000).toISOString(), closes_at: new Date(now + 3600000).toISOString(),
+      shuffle_questions: true,
+    };
+    const sources = [fileA.id, fileB.id];
+    function save(recipe, sourceIds = sources, id = null) {
+      return call(ids.teacher, 'mint_save_activity($1,$2,$3::uuid[],$4::uuid[])', [id, { ...config, recipe }, [classA], sourceIds]);
+    }
+    await assert.rejects(save([...plan, plan[1]]), /chồng lên nhau/);
+    await assert.rejects(save([{ ...plan[1], kind: 'essay' }], [fileA.id]), /dạng câu phù hợp/);
+    await assert.rejects(save([{ ...plan[1], file_version_id: differentClass.id }], [fileA.id]), /phiên bản tệp đã chọn/);
+    await assert.rejects(save([{ ...plan[1], file_version_id: differentClass.id }], [differentClass.id]), /mở cho tất cả lớp/);
+    await assert.rejects(save([{ ...plan[1], count: 101 }], [fileA.id]), /tổng số câu/);
+
+    const shortPlan = plan.map((row, index) => index === 1 ? { ...row, count: 4 } : row);
+    const draft = await save(shortPlan);
+    await assert.rejects(call(ids.teacher, 'mint_publish_activity($1)', [draft]), /Bài 16.*cần 4 câu.*có 3 câu/);
+    assert.equal((await db.query('select count(*)::int as count from mint.activity_questions where activity_id=$1', [draft])).rows[0].count, 0);
+    assert.equal(await save(plan, sources, draft), draft);
+    const activity = (await call(ids.teacher, "mint_activities('exam')")).find((item) => item.id === draft);
+    assert.equal(activity.sectioned, true);
+    assert.equal(activity.item_count, 8);
+    assert.deepEqual(activity.recipe, plan);
+    const files = await call(ids.teacher, 'mint_files()');
+    assert.deepEqual(files.find((file) => file.id === fileA.source_id).versions[0].question_counts, { single: 3, statements: 1, number: 1 });
+
+    await call(ids.teacher, 'mint_publish_activity($1)', [draft]);
+    await call(ids.teacher, 'mint_archive_file($1)', [fileA.source_id]);
+    await assert.rejects(call(ids.sameGrade, 'mint_start_attempt($1)', [draft]), /phạm vi/);
+    await assert.rejects(call(ids.student, 'mint_start_attempt($1,2)', [draft]), /cấu hình câu hỏi do giáo viên đặt/);
+    const id = await call(ids.student, 'mint_start_attempt($1)', [draft]);
+    assert.equal(await call(ids.student, 'mint_start_attempt($1)', [draft]), id);
+    const paper = await call(ids.student, 'mint_attempt($1)', [id]);
+    assert.equal(paper.sectioned, true);
+    assert.equal(paper.questions.length, 8);
+    assert.ok(paper.questions.every((row) => row.expected === null));
+    assert.deepEqual(paper.questions.slice(0,3).map((row) => row.kind), ['single','single','single']);
+    assert.deepEqual(paper.questions.slice(3,5).map((row) => row.kind).sort(), ['boolean','statements']);
+    assert.deepEqual(paper.questions.slice(5).map((row) => row.kind).sort(), ['essay','number','text']);
+    const drawn = (await db.query(`select q.id,q.file_version_id,v.kind from mint.attempt_questions aq
+      join mint.questions q on q.id=aq.question_id join mint.question_versions v on v.id=aq.question_version_id where aq.attempt_id=$1`, [id])).rows;
+    assert.equal(new Set(drawn.map((row) => row.id)).size, 8);
+    assert.deepEqual(drawn.filter((row) => row.file_version_id === fileA.id).map((row) => row.kind).sort(), ['number','single','single','statements']);
+    assert.deepEqual(drawn.filter((row) => row.file_version_id === fileB.id).map((row) => row.kind).sort(), ['boolean','essay','single','text']);
+
+    const essay = paper.questions.find((row) => row.kind === 'essay');
+    const number = paper.questions.find((row) => row.kind === 'number');
+    await call(ids.student, 'mint_save_answer($1,$2,$3)', [id, essay.id, JSON.stringify('Học sinh giải thích bằng lời.')]);
+    await call(ids.student, 'mint_save_answer($1,$2,$3)', [id, number.id, JSON.stringify({ value: '1.25', unit: 'm' })]);
+    await call(ids.student, 'mint_submit_attempt($1)', [id]);
+    const marked = await call(ids.teacher, 'mint_attempt($1)', [id]);
+    assert.equal(marked.result.pending, 1);
+    assert.equal(marked.result.correct, 1);
+    await call(ids.teacher, "mint_grade_essay($1,1,'Đạt')", [essay.id]);
+    assert.equal((await call(ids.teacher, 'mint_attempt($1)', [id])).result.pending, 0);
+  });
+
   await t.test('email recipient and Reply-To are bound, retry safe, rate limited',async ()=>{
     const key=randomUUID();
     const args=[ids.student,key,'Câu hỏi trong lượt làm','Nhờ kiểm tra nội dung này',null];

@@ -308,6 +308,15 @@ small { color: var(--muted); }
 .options-disclosure > summary { padding: 9px 10px; font-weight: 700; font-size: 12px; }
 .options-disclosure > .stack { padding: 10px; }
 .recipe-row { display: grid; grid-template-columns: 1.4fr 1fr 80px auto; gap: 7px; align-items: end; }
+.exam-recipe-row { display: grid; grid-template-columns: minmax(0,1fr) 76px auto; gap: 8px; align-items: start; }
+.exam-recipe-row.has-kind { grid-template-columns: minmax(0,1.5fr) minmax(0,1fr) 76px auto; }
+.exam-recipe-row .field { min-width: 0; }
+.exam-recipe-row > .button { margin-top: 20px; }
+.exam-navigation-part { font-size: 12px; font-weight: 700; margin-bottom: 7px; }
+@media (max-width: 600px) {
+  .exam-recipe-row.has-kind { grid-template-columns: minmax(0,1fr) 66px auto; }
+  .exam-recipe-row.has-kind > .field:first-child { grid-column: 1/-1; }
+}
 .media-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 9px; margin-block: 8px; }
 .media-item { position: relative; }
 .media-item > button { position: absolute; right: 3px; top: 3px; background: var(--surface); }

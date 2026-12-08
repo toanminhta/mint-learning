@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Archive, BookOpenCheck, ClipboardList, Download, FileCheck2, Plus, Send, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, Confirm, Dialog, Empty, ErrorBox, Field, Loading, Notice, PageHeading, Panel, Status, useToast } from '../../components/ui';
-import { activities, date, difficulties, grades, questionKinds } from '../../lib/domain';
-import type { Activity, ActivityKind, ClassRoom, Grade, Kind, RecipeRow, Roster, SourceFile } from '../../lib/domain';
+import { activities, date, difficulties, examSections, grades, questionKinds } from '../../lib/domain';
+import type { Activity, ActivityKind, ClassRoom, ExamRecipeRow, ExamSection, FileVersion, Grade, Kind, RecipeRow, Roster, SourceFile } from '../../lib/domain';
 import { useData, useRpcAction } from '../../lib/api';
 import { exportExcel } from '../../lib/export';
 
@@ -55,7 +55,7 @@ export function TeacherActivities({ kind }: { kind: ActivityKind }) {
         const canRelease = item.state === 'published' && item.scores_at && +new Date(item.scores_at) > Date.now() &&
           (item.kind !== 'exam' || ended);
         return <div className="list-row activity-row" key={item.id}>
-          <div><strong>{item.title}</strong><small>Khối {item.grade} · {item.class_ids.length} lớp · {item.mode === 'random' ? 'Đề ngẫu nhiên' : 'Đề cố định'}</small>
+          <div><strong>{item.title}</strong><small>Khối {item.grade} · {item.class_ids.length} lớp · {item.sectioned ? 'Đề tổng hợp theo tệp' : item.mode === 'random' ? 'Đề ngẫu nhiên' : 'Đề cố định'}</small>
           <small>Mở {date(item.opens_at)}{item.closes_at ? ' · Hạn ' + date(item.closes_at) : ''}</small></div>
           <Status tone={item.state === 'draft' ? 'neutral' : ended ? 'neutral' : opened ? 'success' : 'info'}>
             {item.state === 'draft' ? 'Bản nháp' : released ? 'Đã công bố kết quả' :
@@ -111,6 +111,8 @@ function numberOf(data: FormData, field: string): number | null {
   return typeof value === 'string' && value !== '' ? Number(value) : null;
 }
 const addOrRemove = (arr: string[], value: string) => arr.includes(value) ? arr.filter((item) => item !== value) : [...arr, value];
+type EditorMode = Activity['mode'] | 'exam_by_file';
+type ExamSource = { id: string; label: string; filename: string; counts: FileVersion['question_counts'] };
 
 function ActivityEditor({ kind, existing, rooms, files, roster, source, close, saved }: {
   kind: ActivityKind; existing: Activity | null; rooms: ClassRoom[]; files: SourceFile[]; roster?: Roster;
@@ -121,28 +123,43 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
   const [roomIds, setRoomIds] = useState<string[]>(existing?.class_ids ?? initial?.classes.map((room) => room.id) ?? []);
   const [sourceIds, setSourceIds] = useState<string[]>(existing?.source_ids ?? (source ? [source] : []));
   const [studentIds, setStudentIds] = useState(existing?.student_ids ?? []);
-  const [mode, setMode] = useState<Activity['mode']>(existing?.mode ?? (kind === 'practice' ? 'random' : 'fixed'));
-  const [recipe, setRecipe] = useState<RecipeRow[]>(existing?.recipe ?? []);
+  const [mode, setMode] = useState<EditorMode>(existing?.sectioned ? 'exam_by_file' : existing?.mode ?? (kind === 'practice' ? 'random' : 'fixed'));
+  const [recipe, setRecipe] = useState<RecipeRow[]>(existing?.sectioned ? [] : existing?.recipe ?? []);
+  const [examRecipe, setExamRecipe] = useState<ExamRecipeRow[]>(existing?.sectioned
+    ? existing.recipe.filter((row): row is ExamRecipeRow => 'section' in row) : []);
   const [error, setError] = useState<unknown>(null);
   const save = useRpcAction('mint_save_activity', [['activities']]);
   const roomOptions = rooms.filter((room) => room.grade === grade);
-  const allowed = files.filter((record) => !record.archived_at && record.grade === grade && (record.purpose === kind || (record.purpose === 'bank' && kind !== 'exam'))
+  const sectioned = mode === 'exam_by_file';
+  const allowed: ExamSource[] = files.filter((record) => !record.archived_at && record.grade === grade && (record.purpose === kind || (record.purpose === 'bank' && kind !== 'exam'))
     && roomIds.every((id) => record.classes.some((room) => room.id === id)))
-    .flatMap((record) => record.versions.filter((version) => version.status === 'approved').map((version) => ({ id: version.id, label: record.title + ' · Phiên bản ' + version.version })));
+    .flatMap((record) => record.versions.filter((version) => version.status === 'approved').map((version) => ({
+      id: version.id, label: record.title + ' · Phiên bản ' + version.version, filename: version.original_name, counts: version.question_counts,
+    })));
   return <Dialog title={existing?.id ? 'Sửa bản nháp' : 'Tạo ' + activities[kind].toLocaleLowerCase('vi')} close={() => { if (!save.isPending) close(); }} wide>
     <form className="stack" onSubmit={(event) => {
       event.preventDefault(); setError(null); const data = new FormData(event.currentTarget);
-      const validSources = sourceIds.filter((id) => allowed.some((item) => item.id === id));
+      const selectedSources = sectioned ? [...new Set(examRecipe.map((row) => row.file_version_id))] : sourceIds;
+      const validSources = selectedSources.filter((id) => allowed.some((item) => item.id === id));
       const validRooms = roomIds.filter((id) => roomOptions.some((item) => item.id === id));
-      if (!validSources.length || !validRooms.length) { setError(new Error('Chọn lớp và ít nhất một nguồn đã duyệt.')); return; }
+      if (!validRooms.length) { setError(new Error('Chọn ít nhất một lớp.')); return; }
+      if (sectioned && (!examRecipe.length || validSources.length !== selectedSources.length)) {
+        setError(new Error('Thêm ít nhất một dòng và chọn tệp đã duyệt, đúng khối và phạm vi lớp cho từng dòng.')); return;
+      }
+      if (sectioned && examRecipe.reduce((total, row) => total + row.count, 0) > 100) {
+        setError(new Error('Tổng số câu của đề tối đa là 100.')); return;
+      }
+      if (!validSources.length) { setError(new Error('Chọn ít nhất một nguồn đã duyệt.')); return; }
       save.mutate({ p_id: existing?.id || null, p_classes: validRooms, p_sources: validSources,
         p_students: studentIds.filter((id) => roster?.members.some((student) => student.id === id && validRooms.includes(student.class_id) && student.status === 'active')),
         p_config: {
           kind, grade, mode, title: data.get('title'), description: data.get('description'),
           opens_at: asUtc(data.get('opens')), closes_at: asUtc(data.get('closes')), duration_minutes: numberOf(data, 'duration'),
-          attempt_limit: numberOf(data, 'attempts'), max_score: numberOf(data, 'max_score'), item_count: (mode === 'random' && recipe.length) ? 0 : numberOf(data, 'count'),
+          attempt_limit: numberOf(data, 'attempts'), max_score: numberOf(data, 'max_score'),
+          item_count: sectioned || (mode === 'random' && recipe.length) ? 0 : numberOf(data, 'count'),
           min_items: numberOf(data, 'min'), max_items: numberOf(data, 'max'), completion_score: numberOf(data, 'completion'),
-          recipe: mode === 'random' ? recipe : [], allowed_kinds: data.getAll('allowed'), shuffle_questions: data.has('shuffle_questions'),
+          recipe: sectioned ? examRecipe : mode === 'random' ? recipe : [],
+          allowed_kinds: data.getAll('allowed'), shuffle_questions: data.has('shuffle_questions'),
           shuffle_options: data.has('shuffle_options'), show_questions: data.has('show_questions'), show_answers: data.has('show_answers'), show_explanations: data.has('show_explanations'),
           allow_late: data.has('late'), allow_question_support: data.has('support'), partial_credit: data.has('partial'),
           scores_at: asUtc(data.get('score_at')), answers_at: asUtc(data.get('answers_at')),
@@ -154,8 +171,9 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
         <Field label="Khối"><select disabled={Boolean(existing?.id)} value={grade} onChange={(event) => {
           setGrade(Number(event.target.value) as Grade); setRoomIds([]); setSourceIds([]); setStudentIds([]);
         }}>{grades.map((item) => <option key={item} value={item}>Khối {item}</option>)}</select></Field>
-        <Field label="Cách tạo đề"><select value={mode} onChange={(event) => setMode(event.target.value as Activity['mode'])}>
-          <option value="fixed">Đề cố định</option><option value="random">Đề ngẫu nhiên</option></select></Field>
+        <Field label="Cách tạo đề"><select value={mode} onChange={(event) => setMode(event.target.value as EditorMode)}>
+          <option value="fixed">Đề cố định</option><option value="random">Đề ngẫu nhiên</option>
+          {kind === 'exam' && <option value="exam_by_file">Đề tổng hợp theo tệp</option>}</select></Field>
       </div>
       <fieldset className="fieldset"><legend>Phạm vi lớp</legend><div className="check-grid">
         {roomOptions.map((room) => <label key={room.id} className="check-option"><input type="checkbox" checked={roomIds.includes(room.id)}
@@ -168,14 +186,15 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
             <label className="check-option" key={person.id}><input type="checkbox" checked={studentIds.includes(person.id)}
               onChange={() => setStudentIds(addOrRemove(studentIds, person.id))} />{person.full_name} ({person.class_name})</label>)}
         </div></fieldset>}
-      <fieldset className="fieldset"><legend>Phiên bản tệp nguồn đã duyệt</legend><div className="check-grid">
+      {sectioned ? <ExamRecipeEditor rows={examRecipe} sources={allowed} preferredSource={source} change={setExamRecipe} />
+        : <fieldset className="fieldset"><legend>Phiên bản tệp nguồn đã duyệt</legend><div className="check-grid">
         {allowed.map((item) => <label className="check-option" key={item.id}><input type="checkbox" checked={sourceIds.includes(item.id)}
           onChange={() => setSourceIds(addOrRemove(sourceIds, item.id))} />{item.label}</label>)}
         {!allowed.length && <small>Chưa có nguồn đúng loại, khối và phạm vi lớp. <Link to="/teacher/imports" onClick={close}>Mở kho đề</Link></small>}
-      </div></fieldset>
-      <div className="form-grid three">
-        <Field label="Số câu cố định" hint={kind === 'practice' && mode === 'random' ? 'Để trống để học sinh tự chọn.' : 'Để trống để dùng tất cả câu đủ điều kiện.'}>
-          <input disabled={mode === 'random' && recipe.length > 0} type="number" name="count" min="1" max="100" defaultValue={existing?.item_count || ''} /></Field>
+      </div></fieldset>}
+      <div className={'form-grid ' + (sectioned ? 'two' : 'three')}>
+        {!sectioned && <Field label="Số câu cố định" hint={kind === 'practice' && mode === 'random' ? 'Để trống để học sinh tự chọn.' : 'Để trống để dùng tất cả câu đủ điều kiện.'}>
+          <input disabled={mode === 'random' && recipe.length > 0} type="number" name="count" min="1" max="100" defaultValue={existing?.sectioned ? '' : existing?.item_count || ''} /></Field>}
         <Field label="Số lượt được làm" hint={kind !== 'exam' ? '0 để không giới hạn.' : undefined}>
           <input type="number" name="attempts" min={kind === 'exam' ? 1 : 0} max="100" defaultValue={existing?.attempt_limit ?? (kind === 'practice' ? 0 : 1)} required /></Field>
         <Field label="Điểm tối đa"><input type="number" name="max_score" min=".01" max="1000" step=".01" defaultValue={existing?.max_score ?? 10} required /></Field>
@@ -185,7 +204,7 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
         <Field label="Số câu tối đa"><input type="number" name="max" min="1" max="100" defaultValue={existing?.max_items ?? 100} /></Field>
       </div>}
       {kind === 'assignment' && <Field label="Điểm tối thiểu để hoàn thành" hint="Để trống nếu chỉ cần nộp bài."><input type="number" name="completion" min="0" step=".01" defaultValue={existing?.completion_score ?? ''} /></Field>}
-      <details className="options-disclosure" open={undefined}><summary>Cấu trúc câu hỏi</summary><div className="stack">
+      {!sectioned && <details className="options-disclosure"><summary>Cấu trúc câu hỏi</summary><div className="stack">
         <fieldset className="fieldset"><legend>Dạng câu được phép</legend><small>Để trống để sử dụng mọi dạng.</small><div className="check-grid">
           {Object.entries(questionKinds).map(([key, name]) => <label key={key} className="check-option"><input name="allowed" type="checkbox" value={key} defaultChecked={existing?.allowed_kinds.includes(key as Kind)} />{name}</label>)}
         </div></fieldset>
@@ -200,7 +219,7 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
           </div>)}
           <Button variant="secondary" onClick={() => setRecipe([...recipe, { kind: 'single', count: 1 }])}><Plus size={16} />Thêm nhóm theo dạng hoặc độ khó</Button>
         </>}
-      </div></details>
+      </div></details>}
       <fieldset className="fieldset"><legend>Lịch làm bài và công bố (UTC+7)</legend><div className="form-grid three">
         <Field label="Mở bài"><input type="datetime-local" name="opens" defaultValue={localDate(existing?.opens_at)} /></Field>
         <Field label={kind === 'assignment' ? 'Hạn nộp' : 'Đóng bài'}><input type="datetime-local" name="closes" required={kind !== 'practice'} defaultValue={localDate(existing?.closes_at)} /></Field>
@@ -210,7 +229,7 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
       </div><small>Bài kiểm tra chỉ có thể công bố điểm và đáp án sau giờ đóng bài.</small></fieldset>
       <div className="check-grid">
         {([
-          ['shuffle_questions', 'Đảo thứ tự câu', existing?.shuffle_questions ?? mode === 'random'],
+          ['shuffle_questions', sectioned ? 'Đảo thứ tự câu trong từng phần' : 'Đảo thứ tự câu', existing?.shuffle_questions ?? mode === 'random'],
           ['shuffle_options', 'Đảo phương án trắc nghiệm', existing?.shuffle_options ?? mode === 'random'],
           ['partial', 'Tính điểm từng mệnh đề hoặc cặp ghép', existing?.partial_credit ?? true],
           ['show_questions', 'Cho xem lại câu hỏi đã làm', existing?.show_questions ?? kind !== 'exam'],
@@ -225,6 +244,55 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
         <Button type="submit" disabled={save.isPending}>{save.isPending ? 'Đang lưu…' : 'Lưu bản nháp'}</Button></div>
     </form>
   </Dialog>;
+}
+
+function ExamRecipeEditor({ rows, sources, preferredSource, change }: {
+  rows: ExamRecipeRow[]; sources: ExamSource[]; preferredSource: string | null; change: (rows: ExamRecipeRow[]) => void;
+}) {
+  const sectionIds = Object.keys(examSections) as ExamSection[];
+  const total = rows.reduce((sum, row) => sum + row.count, 0);
+  function update(index: number, values: Partial<ExamRecipeRow>) {
+    change(rows.map((row, i) => i === index ? { ...row, ...values } : row));
+  }
+  return <fieldset className="fieldset stack"><legend>Cấu trúc đề theo tệp</legend>
+    <div className="row-actions"><strong aria-live="polite">Tổng {total}/100 câu</strong></div>
+    <small>Mỗi lượt làm rút ngẫu nhiên đủ số câu ở từng dòng. Có thể thêm nhiều tệp trong một phần.</small>
+    {!sources.length && <small>Chọn lớp và kiểm tra tệp đã duyệt với loại đề Bài kiểm tra, đúng khối và phạm vi lớp.</small>}
+    {sectionIds.map((sectionId) => {
+      const section = examSections[sectionId];
+      const count = rows.reduce((sum, row) => row.section === sectionId ? sum + row.count : sum, 0);
+      const chooseKind = section.kinds.length > 1;
+      return <fieldset key={sectionId} className="fieldset stack"><legend>{section.label} · {count} câu</legend>
+        {rows.map((row, index) => {
+          if (row.section !== sectionId) return null;
+          const file = sources.find((source) => source.id === row.file_version_id);
+          const counts = file?.counts;
+          const available = counts ? (row.kind ? [row.kind] : section.kinds).reduce((sum, kind) => sum + (counts[kind] ?? 0), 0) : null;
+          return <div key={index} className={'exam-recipe-row' + (chooseKind ? ' has-kind' : '')}>
+            <Field label="Tệp đề" hint={available === null ? undefined : available < row.count
+              ? 'Có ' + available + ' câu phù hợp, thiếu ' + (row.count - available) + ' câu.' : 'Có ' + available + ' câu phù hợp.'}>
+              <select value={row.file_version_id} required onChange={(event) => update(index, { file_version_id: event.target.value })}>
+                <option value="">Chọn tệp đề</option>
+                {!file && row.file_version_id && <option value={row.file_version_id} disabled>Nguồn đã chọn không còn phù hợp</option>}
+                {sources.map((source) => <option key={source.id} value={source.id}>{source.label} · {source.filename}</option>)}
+              </select>
+            </Field>
+            {chooseKind && <Field label="Dạng câu"><select value={row.kind ?? ''} onChange={(event) => update(index, { kind: (event.target.value || undefined) as Kind | undefined })}>
+              <option value="">Mọi dạng trong phần</option>
+              {section.kinds.map((kind) => <option value={kind} key={kind}>{questionKinds[kind]}</option>)}
+            </select></Field>}
+            <Field label="Số câu"><input type="number" min="1" max="100" value={row.count || ''}
+              onChange={(event) => update(index, { count: Number(event.target.value) })} required /></Field>
+            <Button variant="text" aria-label={'Bỏ dòng ' + section.label} onClick={() => change(rows.filter((_, i) => i !== index))}><X size={18} /></Button>
+          </div>;
+        })}
+        <div><Button variant="secondary" aria-label={'Thêm tệp cho ' + section.label} disabled={rows.length >= 100} onClick={() => change([...rows, {
+          section: sectionId, file_version_id: sources.find((source) => source.id === preferredSource)?.id ?? (sources.length === 1 ? sources[0].id : ''),
+          kind: sectionId === 'true_false' ? 'statements' : sectionId === 'written' ? 'text' : undefined, count: 1,
+        }])}><Plus size={16} />Thêm tệp đề</Button></div>
+      </fieldset>;
+    })}
+  </fieldset>;
 }
 
 function AssignmentProgress({ item, close }: { item: Activity; close: () => void }) {
