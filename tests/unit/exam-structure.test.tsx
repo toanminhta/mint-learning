@@ -6,11 +6,15 @@ import { TeacherActivities } from '../../src/pages/teacher/Activities';
 
 const save = vi.hoisted(() => vi.fn());
 const classroom = { id: 'class-7a1', grade: 7, name: '7A1', archived_at: null };
-const sources = [16, 10, 5].map((chapter) => ({
+const sources = [
+  { chapter: 16, purpose: 'exam' },
+  { chapter: 10, purpose: 'practice' },
+  { chapter: 5, purpose: 'bank' },
+].map(({ chapter, purpose }) => ({
   id: 'source-' + chapter,
   grade: 7,
   title: 'Bài ' + chapter,
-  purpose: 'exam',
+  purpose,
   archived_at: null,
   classes: [{ id: classroom.id, name: classroom.name }],
   versions: [{
@@ -57,6 +61,9 @@ it('saves each section quota with the selected file version', () => {
       }
     }
     addRow(/^Trắc nghiệm một đáp án/, 16, 2);
+    const firstSource = within(dialog.getByRole('group', { name: /^Trắc nghiệm một đáp án/ })).getByLabelText('Tệp đề');
+    expect(within(firstSource).getByRole('option', { name: /Bài 10 .* Bài tập tự luyện/ })).toBeTruthy();
+    expect(within(firstSource).getByRole('option', { name: /Bài 5 .* Ngân hàng chưa công bố/ })).toBeTruthy();
     addRow(/^Trắc nghiệm một đáp án/, 10, 8);
     addRow(/^Trắc nghiệm một đáp án/, 5, 2);
     addRow(/^Đúng \/ Sai/, 5, 4);
