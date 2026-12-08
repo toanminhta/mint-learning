@@ -235,9 +235,10 @@ test('MinT Learning database, classroom scope and email outbox', async (t) => {
   });
 
   await t.test('exam sections fill each file quota, keep section order and route essays to the teacher', async () => {
-    const fileA = await register('exam', 'Bài 16', 7, classA);
-    const fileB = await register('exam', 'Bài 10', 7, classA);
-    const differentClass = await register('exam', 'Nguồn lớp khác', 7, classB);
+    const fileA = await register('practice', 'Bài 16', 7, classA);
+    const fileB = await register('bank', 'Bài 10', 7, classA);
+    const differentClass = await register('practice', 'Nguồn lớp khác', 7, classB);
+    const pending = await register('bank', 'Nguồn chờ duyệt', 7, classA);
     await approve(fileA, await stage(fileA, [
       question(21), question(22), question(23), question(24, 'number'),
       { ...question(25, 'statements'), options: ['Mệnh đề A', 'Mệnh đề B', 'Mệnh đề C', 'Mệnh đề D'], answer: ['true', 'false', 'true', 'false'] },
@@ -248,6 +249,7 @@ test('MinT Learning database, classroom scope and email outbox', async (t) => {
       { ...question(35, 'text'), answer: ['Dòng trả lời'] },
     ]));
     await approve(differentClass, await stage(differentClass, [question(41)]));
+    await stage(pending, [question(42)]);
 
     const plan = [
       { section: 'written', kind: 'essay', file_version_id: fileB.id, count: 1 },
@@ -272,6 +274,10 @@ test('MinT Learning database, classroom scope and email outbox', async (t) => {
     await assert.rejects(save([{ ...plan[1], kind: 'essay' }], [fileA.id]), /dạng câu phù hợp/);
     await assert.rejects(save([{ ...plan[1], file_version_id: differentClass.id }], [fileA.id]), /phiên bản tệp đã chọn/);
     await assert.rejects(save([{ ...plan[1], file_version_id: differentClass.id }], [differentClass.id]), /mở cho tất cả lớp/);
+    await assert.rejects(save([{ ...plan[1], file_version_id: pending.id }], [pending.id]), /Nguồn phải được duyệt/);
+    await assert.rejects(call(ids.teacher, 'mint_save_activity($1,$2,$3::uuid[],$4::uuid[])', [
+      null, { ...config, mode: 'fixed' }, [classA], [fileA.id],
+    ]), /đúng loại đề/);
     await assert.rejects(save([{ ...plan[1], count: 101 }], [fileA.id]), /tổng số câu/);
 
     const shortPlan = plan.map((row, index) => index === 1 ? { ...row, count: 4 } : row);
