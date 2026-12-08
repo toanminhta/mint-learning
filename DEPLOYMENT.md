@@ -31,7 +31,7 @@ supabase db push --remote
 
 Khi đã cài bằng SQL Editor và chuyển sang CLI, đối chiếu schema và lịch sử migration. Dùng `supabase migration repair <phiên-bản-đã-chạy> --status applied --remote` để ghi nhận các migration đã thực sự chạy trước lần `db push` tiếp theo. [Supabase database migrations](https://supabase.com/docs/guides/deployment/database-migrations), [Lệnh migration repair](https://supabase.com/docs/reference/cli/supabase-migration-repair)
 
-Với dự án đang chạy, áp dụng migration mới theo thứ tự trước khi xuất bản frontend. Tính năng đề tổng hợp theo tệp dùng [202612080001_exam_sections.sql](supabase/migrations/202612080001_exam_sections.sql). Khi chạy bằng SQL Editor, đặt nội dung migration giữa `begin;` và `commit;` trong cùng một truy vấn.
+Với dự án đang chạy, áp dụng migration mới theo thứ tự trước khi xuất bản frontend. Tính năng đề tổng hợp theo tệp dùng [202612080001_exam_sections.sql](supabase/migrations/202612080001_exam_sections.sql) và [202612080002_exam_source_reuse.sql](supabase/migrations/202612080002_exam_source_reuse.sql) để dùng các tệp đã duyệt thuộc mọi loại đề. Khi chạy bằng SQL Editor, đặt nội dung migration giữa `begin;` và `commit;` trong cùng một truy vấn.
 
 ## 2. Bật đăng ký và đăng nhập Google
 

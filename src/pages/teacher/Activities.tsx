@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Archive, BookOpenCheck, ClipboardList, Download, FileCheck2, Plus, Send, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, Confirm, Dialog, Empty, ErrorBox, Field, Loading, Notice, PageHeading, Panel, Status, useToast } from '../../components/ui';
-import { activities, date, difficulties, examSections, grades, questionKinds } from '../../lib/domain';
+import { activities, date, difficulties, examSections, grades, purposes, questionKinds } from '../../lib/domain';
 import type { Activity, ActivityKind, ClassRoom, ExamRecipeRow, ExamSection, FileVersion, Grade, Kind, RecipeRow, Roster, SourceFile } from '../../lib/domain';
 import { useData, useRpcAction } from '../../lib/api';
 import { exportExcel } from '../../lib/export';
@@ -130,11 +130,13 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
   const [error, setError] = useState<unknown>(null);
   const save = useRpcAction('mint_save_activity', [['activities']]);
   const roomOptions = rooms.filter((room) => room.grade === grade);
-  const sectioned = mode === 'exam_by_file';
-  const allowed: ExamSource[] = files.filter((record) => !record.archived_at && record.grade === grade && (record.purpose === kind || (record.purpose === 'bank' && kind !== 'exam'))
+  const sectioned = kind === 'exam' && mode === 'exam_by_file';
+  const allowed: ExamSource[] = files.filter((record) => !record.archived_at && record.grade === grade
+    && (sectioned || record.purpose === kind || (record.purpose === 'bank' && kind !== 'exam'))
     && roomIds.every((id) => record.classes.some((room) => room.id === id)))
     .flatMap((record) => record.versions.filter((version) => version.status === 'approved').map((version) => ({
-      id: version.id, label: record.title + ' · Phiên bản ' + version.version, filename: version.original_name, counts: version.question_counts,
+      id: version.id, label: record.title + ' · Phiên bản ' + version.version + (sectioned ? ' · ' + purposes[record.purpose] : ''),
+      filename: version.original_name, counts: version.question_counts,
     })));
   return <Dialog title={existing?.id ? 'Sửa bản nháp' : 'Tạo ' + activities[kind].toLocaleLowerCase('vi')} close={() => { if (!save.isPending) close(); }} wide>
     <form className="stack" onSubmit={(event) => {
@@ -257,7 +259,7 @@ function ExamRecipeEditor({ rows, sources, preferredSource, change }: {
   return <fieldset className="fieldset stack"><legend>Cấu trúc đề theo tệp</legend>
     <div className="row-actions"><strong aria-live="polite">Tổng {total}/100 câu</strong></div>
     <small>Mỗi lượt làm rút ngẫu nhiên đủ số câu ở từng dòng. Có thể thêm nhiều tệp trong một phần.</small>
-    {!sources.length && <small>Chọn lớp và kiểm tra tệp đã duyệt với loại đề Bài kiểm tra, đúng khối và phạm vi lớp.</small>}
+    {!sources.length && <small>Chưa có tệp đã duyệt phù hợp với khối và phạm vi lớp đang chọn. Xem trạng thái duyệt và phạm vi lớp trong Kho đề tải lên.</small>}
     {sectionIds.map((sectionId) => {
       const section = examSections[sectionId];
       const count = rows.reduce((sum, row) => row.section === sectionId ? sum + row.count : sum, 0);

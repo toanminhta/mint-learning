@@ -45,7 +45,7 @@ Bộ kiểm thử database chạy migration và bản SQL Editor trên PostgreSQ
 
 Trong **Bài kiểm tra → Tạo bài mới**, chọn **Đề tổng hợp theo tệp**. Ở mỗi phần, bấm **Thêm tệp đề**, chọn phiên bản tệp và điền số câu cần lấy. Chẳng hạn, thêm ba dòng vào phần trắc nghiệm để lấy 2 câu từ Bài 16, 8 câu từ Bài 10 và 2 câu từ Bài 5. Làm tương tự cho phần **Đúng / Sai** và **Trả lời ngắn và tự luận**.
 
-Chọn **Đúng / Sai nhiều mệnh đề** nếu mỗi câu có nhiều ý. Trong phần viết, **Trả lời bằng số** và **Trả lời ngắn** sử dụng đáp án đã duyệt để chấm tự động. Câu **Tự luận** và **Tự luận có ảnh** chờ giáo viên chấm. Tệp được chọn cần đã duyệt, có loại **Bài kiểm tra**, đúng khối và được dùng cho tất cả lớp nhận đề.
+Chọn **Đúng / Sai nhiều mệnh đề** nếu mỗi câu có nhiều ý. Trong phần viết, **Trả lời bằng số** và **Trả lời ngắn** sử dụng đáp án đã duyệt để chấm tự động. Câu **Tự luận** và **Tự luận có ảnh** chờ giáo viên chấm. Đề tổng hợp có thể dùng các tệp đã duyệt thuộc mọi loại đề, bao gồm **Luyện tập** và **Ngân hàng chưa công bố**. Mỗi tệp cần thuộc đúng khối và được dùng cho tất cả lớp nhận đề.
 
 Kiểm tra tổng số câu, lưu bản nháp rồi công bố. Mỗi lượt làm rút câu ngẫu nhiên theo từng dòng. Học sinh thấy các phần theo thứ tự trắc nghiệm, đúng/sai, rồi trả lời ngắn hoặc tự luận. Tùy chọn **Đảo thứ tự câu trong từng phần** trộn câu bên trong mỗi phần.
 
