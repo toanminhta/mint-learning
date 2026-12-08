@@ -10,6 +10,12 @@ export const questionKinds = {
 export const activities = { practice: 'Bài tập tự luyện', exam: 'Bài kiểm tra', assignment: 'Bài tập được giao' } as const;
 export const purposes = { ...activities, bank: 'Ngân hàng chưa công bố' } as const;
 export type Kind = keyof typeof questionKinds;
+export const examSections = {
+  multiple_choice: { label: questionKinds.single, kinds: ['single'] },
+  true_false: { label: 'Đúng / Sai', kinds: ['statements', 'boolean'] },
+  written: { label: 'Trả lời ngắn và tự luận', kinds: ['number', 'text', 'blank', 'essay', 'essay_image'] },
+} satisfies Record<string, { label: string; kinds: Kind[] }>;
+export type ExamSection = keyof typeof examSections;
 export type Difficulty = keyof typeof difficulties;
 export type Subject = keyof typeof subjects;
 export type ActivityKind = keyof typeof activities;
@@ -36,6 +42,7 @@ export type FileVersion = {
   id: string; source_file_id: string; version: number; original_name: string; format: string;
   size_bytes: number; storage_path: string; status: 'uploading' | 'review' | 'approved' | 'failed';
   warnings: string[]; created_at: string; detected: number; approved: number; needs_review: number;
+  question_counts?: Partial<Record<Kind, number>>;
 };
 export type SourceFile = {
   id: string; title: string; grade: Grade; subject: Subject; topic: string; purpose: Purpose; difficulty: Difficulty;
@@ -49,13 +56,15 @@ export type BankQuestion = QuestionData & {
 };
 
 export type RecipeRow = { kind?: Kind; difficulty?: Difficulty; count: number };
+export type ExamRecipeRow = { section: ExamSection; file_version_id: string; kind?: Kind; count: number };
 export type Activity = {
   id: string; title: string; description: string; kind: ActivityKind; grade: Grade; mode: 'fixed' | 'random';
   state: 'draft' | 'published' | 'archived'; opens_at: string; closes_at: string | null; duration_minutes: number | null;
   attempt_limit: number; min_items: number; max_items: number; item_count: number; max_score: number; eligible: number;
   allow_late: boolean; allow_question_support: boolean; show_questions: boolean; show_answers: boolean; show_explanations: boolean;
   scores_at: string | null; answers_at: string | null; completion_score: number | null; partial_credit: boolean;
-  shuffle_questions: boolean; shuffle_options: boolean; allowed_kinds: Kind[]; recipe: RecipeRow[];
+  shuffle_questions: boolean; shuffle_options: boolean; allowed_kinds: Kind[]; recipe: (RecipeRow | ExamRecipeRow)[];
+  sectioned?: boolean;
   class_ids: string[]; source_ids: string[]; student_ids: string[];
 };
 export type StudentActivity = Pick<Activity, 'id' | 'title' | 'description' | 'kind' | 'grade' | 'mode' | 'opens_at' | 'closes_at' |
@@ -78,6 +87,7 @@ export type AttemptQuestion = {
 };
 export type Attempt = HistoryEntry & {
   teacher: boolean; can_ask: boolean; max_score: number; grade: Grade; server_now: string; questions: AttemptQuestion[];
+  sectioned?: boolean;
 };
 export type SupportContext = { activity_id: string; title: string; attempt_id: string; position: number };
 export type SupportRecord = {
