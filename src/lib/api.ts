@@ -1,6 +1,6 @@
 import { createClient, FunctionsHttpError } from '@supabase/supabase-js';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { QueryKey } from '@tanstack/react-query';
+import type { QueryKey, UseQueryOptions } from '@tanstack/react-query';
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim();
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
@@ -52,8 +52,10 @@ export async function sendSupport(form: FormData): Promise<{ id: string; status:
   if (error) throw new Error('Mất kết nối khi gửi. Bạn có thể thử lại với cùng nội dung.');
   return data as { id: string; status: string };
 }
-export function useData<T>(queryKey: QueryKey, name: string, args: Record<string, unknown> = {}, enabled = true, poll?: number | false) {
-  return useQuery({ queryKey, queryFn: () => rpc<T>(name, args), enabled: enabled && Boolean(supabase), refetchInterval: poll });
+export function useData<T>(queryKey: QueryKey, name: string, args: Record<string, unknown> = {}, enabled = true,
+  refresh?: number | false | Pick<UseQueryOptions<T>, 'refetchInterval' | 'refetchOnMount'>) {
+  const options = typeof refresh === 'object' ? refresh : { refetchInterval: refresh };
+  return useQuery({ queryKey, queryFn: () => rpc<T>(name, args), enabled: enabled && Boolean(supabase), ...options });
 }
 export function useRpcAction<T = void, A extends Record<string, unknown> = Record<string, unknown>>(name: string, keys: QueryKey[] = []) {
   const cache = useQueryClient();

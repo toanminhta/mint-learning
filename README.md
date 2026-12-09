@@ -41,6 +41,12 @@ Bộ kiểm thử database chạy migration và bản SQL Editor trên PostgreSQ
 5. Học sinh mở mục tương ứng để bắt đầu. Giáo viên xem bài nộp ở **Chấm bài** và xuất kết quả ở **Thống kê và báo cáo**.
 6. Học sinh mở **Hỏi giáo viên**. Giáo viên nhấn **Trả lời** từ Gmail để phản hồi vào Gmail đã xác thực của học sinh.
 
+Trong **Chấm bài**, mở một bài nộp, lưu điểm từng câu tự luận rồi chọn **Gửi điểm**. Học sinh xem số điểm trong **Thông báo** hoặc mở lại bài đã nộp. Điểm bài kiểm tra có thể gửi sau giờ đóng bài.
+
+Trong **Bài tập tự luyện**, chọn **Tạo nhóm bài** và đặt tên theo bài học, chẳng hạn **Bài 16**. Chọn **Thêm bài con** để tạo **Luyện tập 1**, **Luyện tập 2** trong nhóm, hoặc dùng **Xếp nhóm** trên bài đã có. Học sinh thấy các bài đã công bố cho lớp của mình trong từng nhóm.
+
+Bài chưa nộp xuất hiện trước ở danh sách của học sinh. Nhóm tự luyện hoàn thành khi học sinh đã nộp tất cả bài con trong nhóm được công bố cho lớp. Thông báo do giáo viên gửi cho lớp hiển thị ở đầu trang cho đến khi học sinh đóng hoặc đánh dấu đã đọc.
+
 ### Đề kiểm tra tổng hợp theo tệp
 
 Trong **Bài kiểm tra → Tạo bài mới**, chọn **Đề tổng hợp theo tệp**. Ở mỗi phần, bấm **Thêm tệp đề**, chọn phiên bản tệp và điền số câu cần lấy. Chẳng hạn, thêm ba dòng vào phần trắc nghiệm để lấy 2 câu từ Bài 16, 8 câu từ Bài 10 và 2 câu từ Bài 5. Làm tương tự cho phần **Đúng / Sai** và **Trả lời ngắn và tự luận**.

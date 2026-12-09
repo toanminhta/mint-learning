@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Archive, BookOpenCheck, ClipboardList, Download, FileCheck2, Plus, Send, X } from 'lucide-react';
+import { Archive, BookOpenCheck, ClipboardList, Download, FileCheck2, FolderPlus, Plus, Send, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, Confirm, Dialog, Empty, ErrorBox, Field, Loading, Notice, PageHeading, Panel, Status, useToast } from '../../components/ui';
 import { activities, date, difficulties, examSections, grades, purposes, questionKinds } from '../../lib/domain';
-import type { Activity, ActivityKind, ClassRoom, ExamRecipeRow, ExamSection, FileVersion, Grade, Kind, RecipeRow, Roster, SourceFile } from '../../lib/domain';
+import type { Activity, ActivityKind, ClassRoom, ExamRecipeRow, ExamSection, FileVersion, Grade, Kind, PracticeGroup, RecipeRow, Roster, SourceFile } from '../../lib/domain';
+import PracticeGroupSection, { comparePracticeTitles } from '../../features/practice/PracticeGroupSection';
 import { useData, useRpcAction } from '../../lib/api';
 import { exportExcel } from '../../lib/export';
 
@@ -19,13 +20,16 @@ const descriptions = {
 export function TeacherActivities({ kind }: { kind: ActivityKind }) {
   const [params, setParams] = useSearchParams();
   const initialSource = params.get('source');
-  const [editor, setEditor] = useState<Activity | 'new' | null>(null);
+  const [editor, setEditor] = useState<{ existing: Activity | null; group?: PracticeGroup } | null>(null);
+  const [groupEditor, setGroupEditor] = useState<PracticeGroup | 'new' | null>(null);
+  const [moving, setMoving] = useState<Activity | null>(null);
   const [confirm, setConfirm] = useState<{ item: Activity; archive: boolean } | null>(null);
   const [progress, setProgress] = useState<Activity | null>(null);
   const [releasing, setReleasing] = useState<Activity | null>(null);
   const result = useData<Activity[]>(['activities', 'teacher', kind], 'mint_activities', { p_kind: kind });
   const files = useData<SourceFile[]>(['files'], 'mint_files');
   const classes = useData<ClassRoom[]>(['classes'], 'mint_classes');
+  const groups = useData<PracticeGroup[]>(['practice-groups'], 'mint_practice_groups', {}, kind === 'practice');
   const roster = useData<Roster>(['roster'], 'mint_roster', {}, kind === 'assignment');
   const publish = useRpcAction('mint_publish_activity', [['activities'], ['stats'], ['notifications']]);
   const archive = useRpcAction('mint_archive_activity', [['activities'], ['stats']]);
@@ -35,52 +39,79 @@ export function TeacherActivities({ kind }: { kind: ActivityKind }) {
   const sourceMatch = files.data?.find((file) => file.versions.some((version) => version.id === initialSource));
   const active = (result.data ?? []).filter((item) => item.state !== 'archived');
   const archived = (result.data ?? []).filter((item) => item.state === 'archived');
+  const rooms = (classes.data ?? []).filter((item) => !item.archived_at);
+  const practiceGroups = [...(groups.data ?? [])].sort((a, b) => a.grade - b.grade || comparePracticeTitles(a, b));
+  const groupIds = new Set(practiceGroups.map((group) => group.id));
+  const ungrouped = active.filter((item) => !item.practice_group_id || !groupIds.has(item.practice_group_id));
   const action = confirm?.archive ? archive : publish;
+  function activityRow(item: Activity) {
+    const opened = +new Date(item.opens_at) <= Date.now();
+    const ended = item.closes_at && +new Date(item.closes_at) <= Date.now();
+    const canRelease = item.state === 'published' && item.scores_at && +new Date(item.scores_at) > Date.now() &&
+      (item.kind !== 'exam' || ended);
+    return <div className="list-row activity-row" key={item.id}>
+      <div><strong>{item.title}</strong><small>Khối {item.grade} · {item.class_ids.length} lớp · {item.sectioned ? 'Đề tổng hợp theo tệp' : item.mode === 'random' ? 'Đề ngẫu nhiên' : 'Đề cố định'}</small>
+      <small>Mở {date(item.opens_at)}{item.closes_at ? ' · Hạn ' + date(item.closes_at) : ''}</small></div>
+      <Status tone={item.state === 'draft' ? 'neutral' : ended ? 'neutral' : opened ? 'success' : 'info'}>
+        {item.state === 'draft' ? 'Bản nháp' : ended ? item.allow_late ? 'Đang nhận bài muộn' : 'Đã kết thúc' : opened ? 'Đã công bố' : 'Đã lên lịch'}</Status>
+      <div className="row-actions">
+        {item.state === 'draft' && <><Button variant="secondary" onClick={() => setEditor({ existing: item })}>Sửa bản nháp</Button>
+          <Button onClick={() => { publish.reset(); setConfirm({ item, archive: false }); }}><Send size={16} />Công bố</Button></>}
+        {item.state === 'published' && <Button variant="secondary" onClick={() => {
+          setEditor({ existing: { ...item, id: '', state: 'draft', title: item.title + ' (bản mới)' } });
+        }}>Tạo bản sửa</Button>}
+        {item.kind === 'practice' && practiceGroups.some((group) => group.grade === item.grade) &&
+          <Button variant="text" onClick={() => setMoving(item)}>Xếp nhóm</Button>}
+        {item.kind === 'assignment' && item.state === 'published' && <Button variant="secondary" onClick={() => setProgress(item)}>Tiến độ nộp</Button>}
+        {canRelease && <Button variant="secondary" onClick={() => { release.reset(); setReleasing(item); }}>Công bố điểm</Button>}
+        {item.state === 'published' && <Link className="button button-text" to={'/teacher/grading?activity=' + item.id}>Xem bài nộp</Link>}
+        <Button variant="text" onClick={() => { archive.reset(); setConfirm({ item, archive: true }); }} aria-label={'Lưu trữ ' + item.title}><Archive size={17} /></Button>
+      </div>
+    </div>;
+  }
   return <div className="page">
-    <PageHeading title={teacherLabels[kind]} action={<Button onClick={() => setEditor('new')}><Plus size={18} />{kind === 'assignment' ? 'Tạo bài giao' : 'Tạo bài mới'}</Button>}>{descriptions[kind]}</PageHeading>
-    {initialSource && <Notice>Nguồn đã chọn từ kho đề. <Button variant="text" onClick={() => setEditor('new')}>Tạo bài từ nguồn này</Button></Notice>}
-    <ErrorBox error={result.error ?? files.error ?? classes.error ?? (kind === 'assignment' ? roster.error : null)} retry={() => {
-      void result.refetch(); void files.refetch(); void classes.refetch(); if (kind === 'assignment') void roster.refetch();
+    <PageHeading title={teacherLabels[kind]} action={<div className="row-actions">
+      {kind === 'practice' && <Button variant="secondary" onClick={() => setGroupEditor('new')}><FolderPlus size={18} />Tạo nhóm bài</Button>}
+      <Button onClick={() => setEditor({ existing: null })}><Plus size={18} />{kind === 'assignment' ? 'Tạo bài giao' : 'Tạo bài mới'}</Button>
+    </div>}>{descriptions[kind]}</PageHeading>
+    {initialSource && <Notice>Nguồn đã chọn từ kho đề. <Button variant="text" onClick={() => setEditor({ existing: null })}>Tạo bài từ nguồn này</Button></Notice>}
+    <ErrorBox error={result.error ?? files.error ?? classes.error ?? (kind === 'practice' ? groups.error : kind === 'assignment' ? roster.error : null)} retry={() => {
+      void result.refetch(); void files.refetch(); void classes.refetch();
+      if (kind === 'assignment') void roster.refetch();
+      if (kind === 'practice') void groups.refetch();
     }} />
-    {result.isPending && <Loading />}
-    <Panel title={kind === 'assignment' ? 'Danh sách bài giao' : 'Danh sách bài'} icon={Icon}>
+    {(result.isPending || (kind === 'practice' && groups.isPending)) && <Loading />}
+    {kind === 'practice' && practiceGroups.length > 0 && <div className="stack">
+      {practiceGroups.map((group) => {
+        const children = active.filter((item) => item.practice_group_id === group.id).sort(comparePracticeTitles);
+        return <PracticeGroupSection key={group.id} title={group.title} grade={group.grade} count={children.length}>
+          <div className="practice-group-tools">
+            <Button variant="secondary" onClick={() => setEditor({ existing: null, group })}><Plus size={16} />Thêm bài con</Button>
+            <Button variant="text" onClick={() => setGroupEditor(group)}>Đổi tên nhóm</Button>
+          </div>
+          {children.length ? <div>{children.map(activityRow)}</div> : <p className="practice-empty-group">Chưa có bài trong nhóm.</p>}
+        </PracticeGroupSection>;
+      })}
+    </div>}
+    {(practiceGroups.length === 0 || ungrouped.length > 0) && <Panel
+      title={kind === 'assignment' ? 'Danh sách bài giao' : practiceGroups.length ? 'Bài chưa xếp nhóm' : 'Danh sách bài'} icon={Icon}>
       {result.isSuccess && !active.length && <Empty title="Chưa có bài hiện hành" icon={Icon}
-        action={<Button variant="secondary" onClick={() => setEditor('new')}><Plus size={17} />Tạo bài từ ngân hàng</Button>}>
+        action={<Button variant="secondary" onClick={() => setEditor({ existing: null })}><Plus size={17} />Tạo bài từ ngân hàng</Button>}>
         Chọn câu hỏi đã duyệt từ tệp nguồn để tạo bài cho lớp.
       </Empty>}
-      {active.map((item) => {
-        const opened = +new Date(item.opens_at) <= Date.now();
-        const ended = item.closes_at && +new Date(item.closes_at) <= Date.now();
-        const released = item.kind === 'exam' && ended && +new Date(item.scores_at ?? item.closes_at!) <= Date.now();
-        const canRelease = item.state === 'published' && item.scores_at && +new Date(item.scores_at) > Date.now() &&
-          (item.kind !== 'exam' || ended);
-        return <div className="list-row activity-row" key={item.id}>
-          <div><strong>{item.title}</strong><small>Khối {item.grade} · {item.class_ids.length} lớp · {item.sectioned ? 'Đề tổng hợp theo tệp' : item.mode === 'random' ? 'Đề ngẫu nhiên' : 'Đề cố định'}</small>
-          <small>Mở {date(item.opens_at)}{item.closes_at ? ' · Hạn ' + date(item.closes_at) : ''}</small></div>
-          <Status tone={item.state === 'draft' ? 'neutral' : ended ? 'neutral' : opened ? 'success' : 'info'}>
-            {item.state === 'draft' ? 'Bản nháp' : released ? 'Đã công bố kết quả' :
-              ended ? item.allow_late ? 'Đang nhận bài muộn' : 'Đã kết thúc' : opened ? 'Đã công bố' : 'Đã lên lịch'}</Status>
-          <div className="row-actions">
-            {item.state === 'draft' && <><Button variant="secondary" onClick={() => setEditor(item)}>Sửa bản nháp</Button>
-              <Button onClick={() => { publish.reset(); setConfirm({ item, archive: false }); }}><Send size={16} />Công bố</Button></>}
-            {item.state === 'published' && <Button variant="secondary" onClick={() => {
-              setEditor({ ...item, id: '', state: 'draft', title: item.title + ' (bản mới)' });
-            }}>Tạo bản sửa</Button>}
-            {item.kind === 'assignment' && item.state === 'published' && <Button variant="secondary" onClick={() => setProgress(item)}>Tiến độ nộp</Button>}
-            {canRelease && <Button variant="secondary" onClick={() => { release.reset(); setReleasing(item); }}>Công bố điểm</Button>}
-            {item.state === 'published' && <Link className="button button-text" to={'/teacher/grading?activity=' + item.id}>Xem bài nộp</Link>}
-            <Button variant="text" onClick={() => { archive.reset(); setConfirm({ item, archive: true }); }} aria-label={'Lưu trữ ' + item.title}><Archive size={17} /></Button>
-          </div>
-        </div>;
-      })}
-    </Panel>
+      {ungrouped.map(activityRow)}
+    </Panel>}
     {archived.length > 0 && <Panel title="Bài đã lưu trữ" icon={Archive}>
       {archived.map((item) => <div className="list-row" key={item.id}><strong>{item.title}</strong><Link className="button button-text" to={'/teacher/grading?activity=' + item.id}>Xem bài nộp</Link></div>)}
     </Panel>}
-    {editor && <ActivityEditor key={editor === 'new' ? kind : editor.id} kind={kind} existing={editor === 'new' ? null : editor}
-      source={sourceMatch ? initialSource : null} rooms={(classes.data ?? []).filter((item) => !item.archived_at)}
+    {editor && <ActivityEditor key={editor.existing?.id || editor.group?.id || kind} kind={kind} existing={editor.existing}
+      source={sourceMatch && !editor.group ? initialSource : null} rooms={rooms} practiceGroups={practiceGroups} initialGroup={editor.group}
       files={files.data ?? []} roster={roster.data} close={() => setEditor(null)}
       saved={() => { setEditor(null); setParams({}); toast('Đã lưu bản nháp.'); }} />}
+    {groupEditor && <GroupEditor group={groupEditor === 'new' ? null : groupEditor} defaultGrade={rooms[0]?.grade ?? 6}
+      close={() => setGroupEditor(null)} saved={() => { setGroupEditor(null); toast('Đã lưu nhóm bài tự luyện.'); }} />}
+    {moving && <MovePractice item={moving} groups={practiceGroups} close={() => setMoving(null)}
+      saved={() => { setMoving(null); toast('Đã cập nhật nhóm bài.'); }} />}
     {confirm && <Confirm title={confirm.archive ? 'Lưu trữ bài' : 'Công bố cho lớp'} onClose={() => setConfirm(null)} error={action.error} pending={action.isPending}
       confirmLabel={confirm.archive ? 'Lưu trữ' : 'Công bố'} onConfirm={() => action.mutate({ p_id: confirm.item.id }, {
         onSuccess: () => { setConfirm(null); toast(confirm.archive ? 'Đã lưu trữ.' : 'Đã công bố cho các lớp đã chọn.'); },
@@ -94,6 +125,53 @@ export function TeacherActivities({ kind }: { kind: ActivityKind }) {
         onSuccess: () => { setReleasing(null); toast('Đã công bố điểm.'); },
       })}>Công bố điểm của “{releasing.title}” theo kết quả chấm hiện tại. Đáp án vẫn theo lịch đã thiết lập.</Confirm>}
   </div>;
+}
+
+function GroupEditor({ group, defaultGrade, close, saved }: {
+  group: PracticeGroup | null; defaultGrade: Grade; close: () => void; saved: () => void;
+}) {
+  const save = useRpcAction('mint_save_practice_group', [['practice-groups'], ['activities']]);
+  return <Dialog title={group ? 'Đổi tên nhóm bài' : 'Tạo nhóm bài tự luyện'} close={() => { if (!save.isPending) close(); }}>
+    <form className="stack" onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      save.mutate({ p_id: group?.id ?? null, p_title: data.get('title'), p_grade: group?.grade ?? Number(data.get('grade')) }, { onSuccess: saved });
+    }}>
+      <Field label="Tên nhóm"><input name="title" maxLength={140} required defaultValue={group?.title} /></Field>
+      <Field label="Khối"><select name="grade" defaultValue={group?.grade ?? defaultGrade} disabled={Boolean(group)}>
+        {grades.map((grade) => <option key={grade} value={grade}>Khối {grade}</option>)}
+      </select></Field>
+      <ErrorBox error={save.error} />
+      <div className="form-actions">
+        <Button variant="secondary" disabled={save.isPending} onClick={close}>Hủy</Button>
+        <Button type="submit" disabled={save.isPending}>Lưu nhóm</Button>
+      </div>
+    </form>
+  </Dialog>;
+}
+
+function MovePractice({ item, groups, close, saved }: {
+  item: Activity; groups: PracticeGroup[]; close: () => void; saved: () => void;
+}) {
+  const move = useRpcAction('mint_move_practice', [['activities']]);
+  return <Dialog title="Xếp nhóm bài tự luyện" close={() => { if (!move.isPending) close(); }}>
+    <form className="stack" onSubmit={(event) => {
+      event.preventDefault();
+      const group = new FormData(event.currentTarget).get('group');
+      move.mutate({ p_activity: item.id, p_group: group || null }, { onSuccess: saved });
+    }}>
+      <p>{item.title}</p>
+      <Field label="Nhóm bài"><select name="group" defaultValue={item.practice_group_id ?? ''}>
+        <option value="">Chưa xếp nhóm</option>
+        {groups.filter((group) => group.grade === item.grade).map((group) => <option key={group.id} value={group.id}>{group.title}</option>)}
+      </select></Field>
+      <ErrorBox error={move.error} />
+      <div className="form-actions">
+        <Button variant="secondary" disabled={move.isPending} onClick={close}>Hủy</Button>
+        <Button type="submit" disabled={move.isPending}>Lưu nhóm</Button>
+      </div>
+    </form>
+  </Dialog>;
 }
 
 function localDate(input: string | null | undefined): string {
@@ -114,12 +192,13 @@ const addOrRemove = (arr: string[], value: string) => arr.includes(value) ? arr.
 type EditorMode = Activity['mode'] | 'exam_by_file';
 type ExamSource = { id: string; label: string; filename: string; counts: FileVersion['question_counts'] };
 
-function ActivityEditor({ kind, existing, rooms, files, roster, source, close, saved }: {
+function ActivityEditor({ kind, existing, rooms, files, roster, source, practiceGroups, initialGroup, close, saved }: {
   kind: ActivityKind; existing: Activity | null; rooms: ClassRoom[]; files: SourceFile[]; roster?: Roster;
-  source: string | null; close: () => void; saved: () => void;
+  source: string | null; practiceGroups: PracticeGroup[]; initialGroup?: PracticeGroup; close: () => void; saved: () => void;
 }) {
   const initial = files.find((record) => record.versions.some((version) => version.id === source));
-  const [grade, setGrade] = useState<Grade>(existing?.grade ?? initial?.grade ?? rooms[0]?.grade ?? 6);
+  const [grade, setGrade] = useState<Grade>(existing?.grade ?? initialGroup?.grade ?? initial?.grade ?? rooms[0]?.grade ?? 6);
+  const [groupId, setGroupId] = useState(existing?.practice_group_id ?? initialGroup?.id ?? '');
   const [roomIds, setRoomIds] = useState<string[]>(existing?.class_ids ?? initial?.classes.map((room) => room.id) ?? []);
   const [sourceIds, setSourceIds] = useState<string[]>(existing?.source_ids ?? (source ? [source] : []));
   const [studentIds, setStudentIds] = useState(existing?.student_ids ?? []);
@@ -156,6 +235,7 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
         p_students: studentIds.filter((id) => roster?.members.some((student) => student.id === id && validRooms.includes(student.class_id) && student.status === 'active')),
         p_config: {
           kind, grade, mode, title: data.get('title'), description: data.get('description'),
+          ...(kind === 'practice' ? { practice_group_id: groupId || null } : {}),
           opens_at: asUtc(data.get('opens')), closes_at: asUtc(data.get('closes')), duration_minutes: numberOf(data, 'duration'),
           attempt_limit: numberOf(data, 'attempts'), max_score: numberOf(data, 'max_score'),
           item_count: sectioned || (mode === 'random' && recipe.length) ? 0 : numberOf(data, 'count'),
@@ -171,12 +251,19 @@ function ActivityEditor({ kind, existing, rooms, files, roster, source, close, s
       <Field label="Hướng dẫn (nếu có)"><textarea name="description" maxLength={1200} rows={2} defaultValue={existing?.description} /></Field>
       <div className="form-grid two">
         <Field label="Khối"><select disabled={Boolean(existing?.id)} value={grade} onChange={(event) => {
-          setGrade(Number(event.target.value) as Grade); setRoomIds([]); setSourceIds([]); setStudentIds([]);
+          setGrade(Number(event.target.value) as Grade); setGroupId(''); setRoomIds([]); setSourceIds([]); setStudentIds([]);
         }}>{grades.map((item) => <option key={item} value={item}>Khối {item}</option>)}</select></Field>
         <Field label="Cách tạo đề"><select value={mode} onChange={(event) => setMode(event.target.value as EditorMode)}>
           <option value="fixed">Đề cố định</option><option value="random">Đề ngẫu nhiên</option>
           {kind === 'exam' && <option value="exam_by_file">Đề tổng hợp theo tệp</option>}</select></Field>
       </div>
+      {kind === 'practice' && practiceGroups.length > 0 && <Field label="Nhóm bài">
+        <select value={groupId} onChange={(event) => setGroupId(event.target.value)}>
+          <option value="">Chưa xếp nhóm</option>
+          {practiceGroups.filter((group) => group.grade === grade).map((group) =>
+            <option key={group.id} value={group.id}>{group.title}</option>)}
+        </select>
+      </Field>}
       <fieldset className="fieldset"><legend>Phạm vi lớp</legend><div className="check-grid">
         {roomOptions.map((room) => <label key={room.id} className="check-option"><input type="checkbox" checked={roomIds.includes(room.id)}
           onChange={() => { setRoomIds(addOrRemove(roomIds, room.id)); setStudentIds([]); }} />{room.name}</label>)}

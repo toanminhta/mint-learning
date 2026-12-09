@@ -33,6 +33,8 @@ Khi đã cài bằng SQL Editor và chuyển sang CLI, đối chiếu schema và
 
 Với dự án đang chạy, áp dụng migration mới theo thứ tự trước khi xuất bản frontend. Tính năng đề tổng hợp theo tệp dùng [202612080001_exam_sections.sql](supabase/migrations/202612080001_exam_sections.sql) và [202612080002_exam_source_reuse.sql](supabase/migrations/202612080002_exam_source_reuse.sql) để dùng các tệp đã duyệt thuộc mọi loại đề. Khi chạy bằng SQL Editor, đặt nội dung migration giữa `begin;` và `commit;` trong cùng một truy vấn.
 
+Bản cập nhật cho giáo viên và học sinh cần [202612090001_attempt_score_delivery.sql](supabase/migrations/202612090001_attempt_score_delivery.sql), [202612090002_practice_groups.sql](supabase/migrations/202612090002_practice_groups.sql) và [202612090003_student_priorities.sql](supabase/migrations/202612090003_student_priorities.sql) theo thứ tự.
+
 ## 2. Bật đăng ký và đăng nhập Google
 
 1. Trong Google Cloud, tạo OAuth client kiểu **Web application** và cấu hình màn hình đồng ý. Khi ứng dụng Google ở chế độ thử nghiệm, thêm các tài khoản dự định kiểm tra vào danh sách Test users.

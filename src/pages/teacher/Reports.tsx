@@ -158,7 +158,7 @@ export function GradingPage() {
       void exportExcel('bai-nop-mint', [['Học sinh', 'Lớp', 'Tên bài', 'Loại bài', 'Thời điểm nộp', 'Điểm', 'Thang điểm', 'Chờ chấm'],
         ...rows.map((item) => [item.student_name ?? '', item.class_name ?? '', item.title, activities[item.kind], date(item.submitted_at),
           item.result?.score ?? null, item.result?.max_score ?? null, item.result?.pending ?? null])]).catch(setError);
-    }}><Download size={17} />Xuất Excel</Button>}>Xem bài đã nộp và chấm các câu tự luận.</PageHeading>
+    }}><Download size={17} />Xuất Excel</Button>}>Mở bài nộp để chấm tự luận và gửi điểm cho học sinh.</PageHeading>
     <Panel title="Danh sách bài nộp" icon={ClipboardCheck}
       action={activity ? <TextLink to="/teacher/grading">Bỏ lọc bài</TextLink> : undefined}>
       <div className="table-tools"><label className="check-option"><input type="checkbox" checked={pendingOnly} onChange={(event) => setPendingOnly(event.target.checked)} />Chỉ bài còn câu tự luận cần chấm</label></div>
@@ -166,7 +166,9 @@ export function GradingPage() {
       {result.isSuccess && !rows.length && <Empty title="Chưa có bài nộp phù hợp" icon={ClipboardCheck} />}
       {rows.map((item) => <div className="list-row" key={item.id}>
         <div><strong>{item.title}</strong><small>{item.student_name} · {item.class_name} · {date(item.submitted_at)}</small></div>
-        <Status tone={item.result?.pending ? 'warning' : 'success'}>{item.result?.pending ? item.result.pending + ' câu cần chấm' : 'Đã chấm'}</Status>
+        <Status tone={item.result?.pending ? 'warning' : 'success'}>
+          {item.result?.pending ? item.result.pending + ' câu cần chấm' : item.result?.sent_at ? 'Đã gửi điểm' : 'Đã chấm'}
+        </Status>
         <TextLink to={'/teacher/grading/' + item.id}>Mở bài nộp</TextLink>
       </div>)}
     </Panel>
