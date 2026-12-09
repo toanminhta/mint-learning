@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { TeacherActivities } from '../../src/pages/teacher/Activities';
@@ -38,7 +39,7 @@ it('saves each section quota with the selected file version', () => {
     showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
     close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
   });
-  const view = render(<MemoryRouter><TeacherActivities kind="exam" /></MemoryRouter>);
+  const view = render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><TeacherActivities kind="exam" /></MemoryRouter></QueryClientProvider>);
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Tạo bài mới' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Tạo bài kiểm tra' }));

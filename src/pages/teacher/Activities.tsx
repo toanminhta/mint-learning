@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Button, Confirm, Dialog, Empty, ErrorBox, Field, Loading, Notice, PageHeading, Panel, Status, useToast } from '../../components/ui';
 import { activities, date, difficulties, examSections, grades, purposes, questionKinds } from '../../lib/domain';
 import type { Activity, ActivityKind, ClassRoom, ExamRecipeRow, ExamSection, FileVersion, Grade, Kind, PracticeGroup, RecipeRow, Roster, SourceFile } from '../../lib/domain';
+import { PermanentDelete, StorageCleanup } from '../../features/management/PermanentDelete';
 import PracticeGroupSection, { comparePracticeTitles } from '../../features/practice/PracticeGroupSection';
 import { useData, useRpcAction } from '../../lib/api';
 import { exportExcel } from '../../lib/export';
@@ -65,6 +66,7 @@ export function TeacherActivities({ kind }: { kind: ActivityKind }) {
         {item.kind === 'assignment' && item.state === 'published' && <Button variant="secondary" onClick={() => setProgress(item)}>Tiến độ nộp</Button>}
         {canRelease && <Button variant="secondary" onClick={() => { release.reset(); setReleasing(item); }}>Công bố điểm</Button>}
         {item.state === 'published' && <Link className="button button-text" to={'/teacher/grading?activity=' + item.id}>Xem bài nộp</Link>}
+        <PermanentDelete kind="activity" id={item.id} label={item.title} />
         <Button variant="text" onClick={() => { archive.reset(); setConfirm({ item, archive: true }); }} aria-label={'Lưu trữ ' + item.title}><Archive size={17} /></Button>
       </div>
     </div>;
@@ -101,8 +103,9 @@ export function TeacherActivities({ kind }: { kind: ActivityKind }) {
       </Empty>}
       {ungrouped.map(activityRow)}
     </Panel>}
+    <StorageCleanup />
     {archived.length > 0 && <Panel title="Bài đã lưu trữ" icon={Archive}>
-      {archived.map((item) => <div className="list-row" key={item.id}><strong>{item.title}</strong><Link className="button button-text" to={'/teacher/grading?activity=' + item.id}>Xem bài nộp</Link></div>)}
+      {archived.map((item) => <div className="list-row" key={item.id}><strong>{item.title}</strong><Link className="button button-text" to={'/teacher/grading?activity=' + item.id}>Xem bài nộp</Link><PermanentDelete kind="activity" id={item.id} label={item.title} /></div>)}
     </Panel>}
     {editor && <ActivityEditor key={editor.existing?.id || editor.group?.id || kind} kind={kind} existing={editor.existing}
       source={sourceMatch && !editor.group ? initialSource : null} rooms={rooms} practiceGroups={practiceGroups} initialGroup={editor.group}
