@@ -9,7 +9,7 @@ import { date } from '../lib/domain';
 import type { ClassRoom, Notification } from '../lib/domain';
 
 export function NotificationsPage({ teacher }: { teacher: boolean }) {
-  const data = useData<Notification[]>(['notifications'], 'mint_notifications', {}, true, 60_000);
+  const data = useData<Notification[]>(['notifications'], 'mint_notifications', {}, true, { refetchInterval: 30_000, refetchOnMount: 'always' });
   const rooms = useData<ClassRoom[]>(['classes'], 'mint_classes', {}, teacher);
   const read = useRpcAction('mint_read_notification', [['notifications']]);
   const announce = useRpcAction('mint_class_announcement', [['notifications']]);
