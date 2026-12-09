@@ -11,12 +11,16 @@ import { activities, countFormat, date, examSections, isAnswered, questionKinds 
 import type { Answer, Attempt, AttemptQuestion } from '../../lib/domain';
 
 export function AttemptPage({ id, teacher = false }: { id: string; teacher?: boolean }) {
-  const attempt = useData<Attempt>(['attempt', id], 'mint_attempt', { p_id: id });
+  const attempt = useData<Attempt>(['attempt', id], 'mint_attempt', { p_id: id }, true, {
+    refetchOnMount: 'always',
+    refetchInterval: (query) => !teacher && query.state.data?.status === 'submitted' ? 30_000 : false,
+  });
   const cache = useQueryClient();
   const { account } = useSession();
   const refresh = useCallback(() => {
     void cache.invalidateQueries({ queryKey: ['attempt', id] });
     void cache.invalidateQueries({ queryKey: ['history'] });
+    void cache.invalidateQueries({ queryKey: ['activities', 'student'] });
     void cache.invalidateQueries({ queryKey: ['teacher-attempts'] });
   }, [id, cache]);
   useEffect(() => {
@@ -225,14 +229,26 @@ function showAnswer(question: AttemptQuestion, value: Answer): string {
 function AttemptReview({ attempt }: { attempt: Attempt }) {
   const result = attempt.result;
   const ask = useAskTeacher();
+  const toast = useToast();
+  const [sending, setSending] = useState(false);
+  const send = useRpcAction('mint_send_attempt_score', [['attempt', attempt.id], ['teacher-attempts'], ['history'], ['notifications']]);
+  const awaitingGrade = attempt.awaiting_grade || Boolean(result?.pending);
+  const score = result ? countFormat.format(result.score) + '/' + countFormat.format(result.max_score) : '';
   return <div className="page">
     <TextLink to={attempt.teacher ? '/teacher/grading' : '/student/history'}>Về danh sách lượt làm</TextLink>
     <PageHeading title={attempt.title}>{attempt.teacher && attempt.student_name ? attempt.student_name + ' · ' : ''}{activities[attempt.kind]} · Nộp {date(attempt.submitted_at)}</PageHeading>
     <Panel title="Kết quả lượt làm" icon={ClipboardCheck}
-      action={<Status tone={result?.pending ? 'warning' : result ? 'success' : 'info'}>{result?.pending ? 'Chờ chấm tự luận' : result ? 'Đã chấm' : 'Chờ công bố điểm'}</Status>}>
+      action={<Status tone={awaitingGrade ? 'warning' : result ? 'success' : 'info'}>
+        {awaitingGrade ? 'Chờ chấm tự luận' : attempt.teacher && result?.sent_at ? 'Đã gửi điểm' : result ? 'Đã chấm' : 'Chờ công bố điểm'}
+      </Status>}>
       {result ? <div className="result-summary"><strong>{countFormat.format(result.score)}<small>/{countFormat.format(result.max_score)}</small></strong>
         <div><span>{result.correct} đúng</span><span>{result.incorrect} chưa đúng hoàn toàn</span><span>{result.blank} bỏ trống</span>
-          {result.pending > 0 && <span>{result.pending} chờ chấm</span>}</div></div> : <p>Bạn có thể xem kết quả khi đến thời điểm giáo viên công bố.</p>}
+          {result.pending > 0 && <span>{result.pending} chờ chấm</span>}</div></div> :
+        <p>{awaitingGrade ? 'Giáo viên sẽ chấm câu tự luận của lượt làm này.' : 'Điểm sẽ hiển thị ở đây khi được công bố.'}</p>}
+      {attempt.teacher && result?.sent_at && <div className="score-delivery"><small>Đã gửi lúc {date(result.sent_at)}</small></div>}
+      {attempt.teacher && attempt.can_send_score && <div className="score-delivery">
+        <Button onClick={() => { send.reset(); setSending(true); }}><Send size={16} />Gửi điểm</Button>
+      </div>}
     </Panel>
     <Panel title="Bài làm đã lưu" icon={Check}>
       {attempt.questions.length === 0 && <Empty title="Phần xem lại chưa mở" icon={ClipboardCheck} />}
@@ -254,6 +270,12 @@ function AttemptReview({ attempt }: { attempt: Attempt }) {
         </div>
       </details>)}
     </Panel>
+    {sending && <Confirm title="Gửi điểm cho học sinh" confirmLabel="Gửi điểm" onClose={() => setSending(false)}
+      pending={send.isPending} error={send.error} onConfirm={() => send.mutate({ p_attempt: attempt.id }, {
+        onSuccess: () => { setSending(false); toast('Đã gửi điểm cho học sinh.'); },
+      })}>
+      {attempt.student_name ?? 'Học sinh'} sẽ nhận thông báo điểm {score} và có thể mở lại bài để xem kết quả.
+    </Confirm>}
   </div>;
 }
 function GradeEssay({ question, id }: { question: AttemptQuestion; id: string }) {
