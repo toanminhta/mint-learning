@@ -13,6 +13,7 @@ import { Button, Dialog, Empty, ErrorBox, Field, Loading, Notice, PageHeading, P
 import { useSession } from '../../features/authentication/session';
 import { acceptSource, parseFile } from '../../features/file-import/parser';
 import type { ParsedFile } from '../../features/file-import/parser';
+import { PermanentDelete, StorageCleanup } from '../../features/management/PermanentDelete';
 import { QuestionFields } from '../../features/file-import/QuestionFields';
 import { rpc, signedUrl, upload, useData, useRpcAction } from '../../lib/api';
 import { countFormat, date, difficulties, grades, purposes, subjects } from '../../lib/domain';
@@ -224,6 +225,7 @@ function FileLibrary({ list, ready, loading, error, publishedIds, retry, onRepla
     {!loading && !error && !matching.length && <Empty icon={FolderOpen} title={list.length ? 'Không tìm thấy tệp phù hợp' : ready ? 'Chưa có tệp nguồn' : 'Chưa có tệp đã lưu'}>
       {list.length ? 'Điều chỉnh bộ lọc hoặc từ khóa để xem thêm kết quả.' : ready ? 'Tải tài liệu đầu tiên để bắt đầu nhập câu hỏi.' : 'Tệp nguồn sẽ xuất hiện sau khi kết nối và lưu tài liệu.'}
     </Empty>}
+    <StorageCleanup />
     {matching.map((source) => <details className="file-table-item" key={source.id}>
       <summary><div className="file-row-info"><span className="row-file-icon"><FileText size={20} /></span>
         <span><b>{source.title}</b><small>{source.topic} · Khối {source.grade} · {subjects[source.subject]}</small></span></div>
@@ -249,6 +251,7 @@ function FileLibrary({ list, ready, loading, error, publishedIds, retry, onRepla
           <Button variant="text" onClick={() => onReplace(source)}>Thêm phiên bản thay thế</Button>
           <Button variant="text" onClick={() => setArchive(source)}>Lưu trữ tệp</Button>
         </div>}
+        <PermanentDelete kind="file" id={source.id} label={source.title} />
       </div>
     </details>)}
     {archive && <Dialog title="Lưu trữ tệp nguồn" close={() => { if (!move.isPending) setArchive(null); }}>
