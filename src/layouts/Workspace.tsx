@@ -9,7 +9,7 @@ import type { LucideIcon } from 'lucide-react';
 import { Brand } from '../components/brand';
 import { ErrorBox, IconButton } from '../components/ui';
 import { useSession, signOut } from '../features/authentication/session';
-import { useData } from '../lib/api';
+import { useData, useRpcAction } from '../lib/api';
 import type { Notification } from '../lib/domain';
 
 type Item = { to: string; label: string; icon: LucideIcon };
@@ -66,6 +66,8 @@ export default function Workspace({ role }: { role: 'teacher' | 'student' | 'adm
   const [userMenu, setUserMenu] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const notices = useData<Notification[]>(['notifications'], 'mint_notifications', {}, Boolean(account) && role !== 'admin', 60_000);
+  const readAnnouncement = useRpcAction('mint_read_notification', [['notifications']]);
+  const announcement = role === 'student' ? notices.data?.find((notice) => notice.is_class_announcement && !notice.read_at) : undefined;
   const unread = notices.data?.filter((notice) => !notice.read_at).length ?? 0;
 
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; preference('mint-theme', dark ? 'dark' : 'light'); }, [dark]);
@@ -126,7 +128,16 @@ export default function Workspace({ role }: { role: 'teacher' | 'student' | 'adm
           </div>}
         </div>
       </div></header>
-      <main className="workspace-main" id="workspace-main" tabIndex={-1}><Outlet /></main>
+      <main className="workspace-main" id="workspace-main" tabIndex={-1}>
+        {announcement && <section className="class-announcement" aria-label="Thông báo lớp">
+          <Bell size={22} aria-hidden="true" />
+          <div role="status"><small>Thông báo lớp</small><h2>{announcement.title}</h2><p>{announcement.body}</p>
+            <ErrorBox error={readAnnouncement.error} /></div>
+          <IconButton label="Đóng thông báo lớp và đánh dấu đã đọc" disabled={readAnnouncement.isPending}
+            onClick={() => readAnnouncement.mutate({ p_id: announcement.id })}><X size={20} /></IconButton>
+        </section>}
+        <Outlet />
+      </main>
     </div>
   </div>;
 }
