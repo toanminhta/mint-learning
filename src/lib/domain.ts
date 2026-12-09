@@ -32,7 +32,7 @@ export type ClassRoom = { id: string; grade: Grade; name: string; code: string; 
 export type Person = { id: string; full_name: string; email: string; status: Account['status']; class_id: string; class_name: string; grade: Grade };
 export type Enrollment = Pick<Person, 'id' | 'full_name' | 'email' | 'class_id' | 'class_name'> & { student_id: string; created_at: string };
 export type Roster = { members: Person[]; requests: Enrollment[] };
-export type Notification = { id: string; title: string; body: string; link: string | null; read_at: string | null; created_at: string };
+export type Notification = { id: string; title: string; body: string; link: string | null; read_at: string | null; created_at: string; is_class_announcement?: boolean };
 
 export type QuestionData = {
   prompt: string; kind: Kind; difficulty: Difficulty; points: number; options: string[]; right: string[];
@@ -57,6 +57,7 @@ export type BankQuestion = QuestionData & {
 
 export type RecipeRow = { kind?: Kind; difficulty?: Difficulty; count: number };
 export type ExamRecipeRow = { section: ExamSection; file_version_id: string; kind?: Kind; count: number };
+export type PracticeGroup = { id: string; title: string; grade: Grade };
 export type Activity = {
   id: string; title: string; description: string; kind: ActivityKind; grade: Grade; mode: 'fixed' | 'random';
   state: 'draft' | 'published' | 'archived'; opens_at: string; closes_at: string | null; duration_minutes: number | null;
@@ -65,18 +66,23 @@ export type Activity = {
   scores_at: string | null; answers_at: string | null; completion_score: number | null; partial_credit: boolean;
   shuffle_questions: boolean; shuffle_options: boolean; allowed_kinds: Kind[]; recipe: (RecipeRow | ExamRecipeRow)[];
   sectioned?: boolean;
+  practice_group_id?: string | null;
   class_ids: string[]; source_ids: string[]; student_ids: string[];
 };
 export type StudentActivity = Pick<Activity, 'id' | 'title' | 'description' | 'kind' | 'grade' | 'mode' | 'opens_at' | 'closes_at' |
-  'duration_minutes' | 'allow_late' | 'min_items' | 'max_items' | 'item_count' | 'attempt_limit' | 'max_score'> & {
+  'duration_minutes' | 'allow_late' | 'min_items' | 'max_items' | 'item_count' | 'attempt_limit' | 'max_score' | 'practice_group_id'> & {
+  practice_group_title?: string | null;
+  submitted_count?: number;
   has_recipe: boolean; topics: string[]; types: { kind: Kind; difficulty: Difficulty; available: number }[];
 };
 export type Result = {
   attempt_id: string; score: number; max_score: number; pending: number; correct: number; incorrect: number; blank: number; completed: boolean;
+  sent_at?: string | null;
 };
 export type HistoryEntry = {
   id: string; activity_id: string; title: string; kind: ActivityKind; status: 'working' | 'submitted'; started_at: string;
   deadline_at: string | null; submitted_at: string | null; late: boolean; result: Result | null;
+  awaiting_grade?: boolean;
   subjects?: Subject[]; topics?: string[]; student_id?: string; student_name?: string; class_id?: string; class_name?: string;
 };
 export type AttemptQuestion = {
@@ -88,6 +94,7 @@ export type AttemptQuestion = {
 export type Attempt = HistoryEntry & {
   teacher: boolean; can_ask: boolean; max_score: number; grade: Grade; server_now: string; questions: AttemptQuestion[];
   sectioned?: boolean;
+  can_send_score?: boolean;
 };
 export type SupportContext = { activity_id: string; title: string; attempt_id: string; position: number };
 export type SupportRecord = {
