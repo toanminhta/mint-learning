@@ -434,4 +434,50 @@ test('MinT Learning database, classroom scope and email outbox', async (t) => {
     const afterClose=await call(ids.student,'mint_attempt($1)',[examAttempt]);
     assert.equal(afterClose.questions[0].expected,'1');
   });
+
+  await t.test('permanent deletion enforces ownership and cleans only linked records', async () => {
+    const purge = 'mint_purge($1,$2)';
+    const [source] = (await db.query(`select v.source_file_id id from mint.activity_sources s
+      join mint.file_versions v on v.id=s.file_version_id where s.activity_id=$1`, [exam])).rows;
+    await assert.rejects(call(ids.teacher2, purge, ['activity',exam]), /không có quyền/);
+    await assert.rejects(call(ids.student, purge, ['activity',exam]), /không có quyền/);
+    await assert.rejects(call(ids.teacher, purge, ['activity',exam], 'anon'), /permission denied/);
+    await assert.rejects(call(ids.teacher, purge, ['file',source.id]), /đang được dùng/);
+    assert.equal(await call(ids.teacher, purge, ['activity',exam]), true);
+    assert.equal((await db.query('select id from mint.exam_attempts where id=$1',[examAttempt])).rows.length,0);
+    assert.equal((await db.query('select id from mint.source_files where id=$1',[source.id])).rows.length,1);
+    assert.equal(await call(ids.teacher, purge, ['activity',practice]), true);
+
+    const file = await register('bank','Tệp cần xóa',7,classA);
+    const unrelated = await register('bank','Tệp giữ lại',7,classA);
+    await approve(file,await stage(file,[question(901)]));
+    await approve(unrelated,await stage(unrelated,[question(902)]));
+    assert.equal(await call(ids.teacher, purge, ['file',file.source_id]), true);
+    const countQuestions = (id) => db.query('select id from mint.questions where source_file_id=$1',[id]);
+    assert.equal((await countQuestions(file.source_id)).rows.length,0);
+    assert.equal((await countQuestions(unrelated.source_id)).rows.length,1);
+    const pendingObjects = await call(ids.teacher,'mint_purge_pending()');
+    assert.ok(pendingObjects.some((item) => item.path === file.path));
+    const erase = "delete from storage.objects where bucket_id='mint-source' and name=$1 returning name";
+    assert.equal((await as('authenticated',ids.teacher2,erase,[file.path])).rows.length,0);
+    assert.equal((await as('authenticated',ids.teacher,erase,[unrelated.path])).rows.length,0);
+    assert.equal((await as('authenticated',ids.teacher,erase,[file.path])).rows.length,1);
+    assert.deepEqual(await call(ids.teacher,'mint_purge_pending()'),[]);
+
+    const asset = randomUUID() + '/test.png';
+    await db.query("insert into storage.objects (bucket_id,name,owner_id) values ('mint-answers',$1,$2)",[asset,ids.student]);
+    await assert.rejects(call(ids.teacher2,purge,['student',ids.student]),/thuộc lớp của bạn/);
+    assert.equal(await call(ids.teacher,purge,['student',ids.student]),false);
+    assert.equal((await call(ids.student,'mint_session()')).status,'locked');
+    const deleteAsset="delete from storage.objects where bucket_id='mint-answers' and name=$1 returning name";
+    assert.equal((await as('authenticated',ids.teacher,deleteAsset,[asset])).rows.length,1);
+    assert.equal(await call(ids.teacher,purge,['student',ids.student]),true);
+    assert.equal((await db.query('select id from auth.users where id=$1',[ids.student])).rows.length,0);
+
+    assert.equal(await call(ids.teacher,purge,['class',classB]),true);
+    assert.equal((await db.query('select id from auth.users where id=$1',[ids.sameGrade])).rows.length,1);
+    assert.equal((await call(ids.sameGrade,'mint_session()')).status,'pending');
+    assert.ok((await call(ids.teacher,'mint_classes()')).some((room)=>room.id===classA));
+    await assert.rejects(call(ids.teacher,purge,['teacher',ids.teacher2]),/không có quyền/);
+  });
 });
