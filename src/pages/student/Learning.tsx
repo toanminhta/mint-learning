@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { ArrowRight, BookOpenCheck, CalendarDays, ChartNoAxesCombined, ClipboardCheck, ClipboardList, FileCheck2, History, Play, Search, Target } from 'lucide-react';
+import { BookOpenCheck, CalendarDays, ChartNoAxesCombined, ClipboardCheck, ClipboardList, FileCheck2, History, Play, Search, Target } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button, ButtonLink, Dialog, Empty, ErrorBox, Field, Loading, PageHeading, Panel, Progress, Stat, Status, TextLink } from '../../components/ui';
 import { useSession } from '../../features/authentication/session';
+import PracticeGroupSection, { comparePracticeTitles } from '../../features/practice/PracticeGroupSection';
 import { useData, useRpcAction } from '../../lib/api';
 import { activities, countFormat, date, difficulties, questionKinds, subjects } from '../../lib/domain';
 import type { ActivityKind, HistoryEntry, StudentActivity } from '../../lib/domain';
@@ -14,8 +15,12 @@ const summaries = {
   assignment: 'Theo dõi bài được giao, hạn nộp và các bài đã hoàn thành.',
 };
 const cardEmpty = { practice: 'Chưa có bộ bài tự luyện', exam: 'Chưa có bài kiểm tra', assignment: 'Chưa có bài tập được giao' };
+const hasSubmitted = (item: StudentActivity) => (item.submitted_count ?? 0) > 0;
+const submissionOrder = (a: StudentActivity, b: StudentActivity) => Number(hasSubmitted(a)) - Number(hasSubmitted(b));
 
-function useHistory() { return useData<HistoryEntry[]>(['history'], 'mint_attempt_history'); }
+function useHistory() {
+  return useData<HistoryEntry[]>(['history'], 'mint_attempt_history', {}, true, { refetchInterval: 30_000, refetchOnMount: 'always' });
+}
 
 export function StudentDashboard() {
   const { account } = useSession();
@@ -32,8 +37,6 @@ export function StudentDashboard() {
   const nextExams = rows.filter((item) => item.kind === 'exam' && +new Date(item.opens_at) > Date.now()).sort((a, b) => a.opens_at.localeCompare(b.opens_at));
   return <div className="page">
     <PageHeading title={'Chào ' + (account?.full_name || 'bạn')}>{account?.class_name ? 'Lớp ' + account.class_name + ' · Khối ' + account.grade : 'Không gian học tập của bạn'}</PageHeading>
-    <section className="student-banner"><div><h2>Bài tập và lịch kiểm tra</h2><p>Xem bài đã công bố cho lớp và tiếp tục các lượt làm còn mở.</p>
-      <ButtonLink to="/student/practice">Vào tự luyện <ArrowRight size={17} /></ButtonLink></div><BookOpenCheck className="student-banner-art" size={158} strokeWidth={1.15} /></section>
     <ErrorBox error={assigned.error ?? history.error} retry={() => { void assigned.refetch(); void history.refetch(); }} />
     <div className="stats-grid dashboard-stats">
       <Stat label="Bài giao chưa hoàn thành" value={assigned.isSuccess && history.isSuccess ? exercisesLeft : '—'} icon={ClipboardCheck} />
@@ -48,7 +51,7 @@ export function StudentDashboard() {
     <div className="cards-grid">
       <Panel title="Bài mới" icon={BookOpenCheck}>
         {assigned.isPending ? <Loading /> : rows.length === 0 ? <Empty title="Chưa có bài cho lớp" icon={BookOpenCheck}>Bài sẽ xuất hiện sau khi giáo viên công bố.</Empty> :
-          rows.slice(0, 5).map((item) => <div className="list-row" key={item.id}><div><strong>{item.title}</strong><small>{activities[item.kind]}</small></div>
+          [...rows].sort(submissionOrder).slice(0, 5).map((item) => <div className="list-row" key={item.id}><div><strong>{item.title}</strong><small>{activities[item.kind]}</small></div>
             <TextLink to={'/student/' + item.kind}>Xem bài</TextLink></div>)}
       </Panel>
       <Panel title="Kiểm tra sắp diễn ra" icon={CalendarDays}>
@@ -71,44 +74,66 @@ export function StudentActivities({ kind }: { kind: ActivityKind }) {
   const nav = useNavigate();
   const Icon = icons[kind];
   const list = data.data ?? [];
+  const groups = new Map<string, { title: string; items: StudentActivity[] }>();
+  for (const item of list) {
+    if (kind !== 'practice' || !item.practice_group_id || !item.practice_group_title) continue;
+    const group = groups.get(item.practice_group_id) ?? { title: item.practice_group_title, items: [] };
+    group.items.push(item);
+    groups.set(item.practice_group_id, group);
+  }
+  const blocks = [
+    ...[...groups].sort(([, a], [, b]) => comparePracticeTitles(a, b)).map(([id, group]) => {
+      const submitted = group.items.filter(hasSubmitted).length;
+      const items = [...group.items].sort((a, b) => submissionOrder(a, b) || comparePracticeTitles(a, b));
+      return { done: submitted === items.length, content: <PracticeGroupSection key={id} title={group.title} count={items.length} submitted={submitted}>
+        <div className="cards-grid">{items.map(activityCard)}</div>
+      </PracticeGroupSection> };
+    }),
+    ...list.filter((item) => !item.practice_group_id || !groups.has(item.practice_group_id))
+      .map((item) => ({ done: hasSubmitted(item), content: activityCard(item) })),
+  ].sort((a, b) => Number(a.done) - Number(b.done));
   function startActivity(item: StudentActivity, filters: Record<string, unknown> = {}) {
     start.mutate({ p_id: item.id, ...filters }, { onSuccess: (id) => nav('/student/attempt/' + id) });
+  }
+  function activityCard(item: StudentActivity) {
+    const historyEntries = history.data?.filter((entry) => entry.activity_id === item.id) ?? [];
+    const inProgress = historyEntries.find((entry) => entry.status === 'working');
+    const latest = historyEntries.find((entry) => entry.status === 'submitted');
+    const latestScored = historyEntries.find((entry) => entry.result?.pending === 0);
+    const notOpen = +new Date(item.opens_at) > Date.now();
+    const closed = item.closes_at !== null && +new Date(item.closes_at) <= Date.now() && !item.allow_late;
+    const attemptsUsed = item.submitted_count === undefined ? historyEntries.length : item.submitted_count + Number(Boolean(inProgress));
+    const submitted = hasSubmitted(item);
+    const limited = Boolean(item.attempt_limit && attemptsUsed >= item.attempt_limit);
+    const configurable = item.kind === 'practice' && item.mode === 'random' && !item.has_recipe && !item.item_count;
+    return <Panel className="student-activity" key={item.id} icon={Icon} title={item.title}
+      action={<Status tone={inProgress ? 'info' : submitted ? 'success' : notOpen ? 'info' : 'neutral'}>
+        {inProgress ? 'Đang làm' : submitted ? 'Đã nộp' : notOpen ? 'Sắp mở' : closed ? 'Đã đóng' : 'Đang mở'}
+      </Status>}>
+      {item.description && <p>{item.description}</p>}
+      <dl className="details-grid">
+        <div><dt>Mở bài</dt><dd>{date(item.opens_at)}</dd></div>
+        {item.closes_at && <div><dt>{kind === 'assignment' ? 'Hạn nộp' : 'Đóng bài'}</dt><dd>{date(item.closes_at)}</dd></div>}
+        <div><dt>Thời lượng</dt><dd>{item.duration_minutes ? item.duration_minutes + ' phút' : 'Theo lịch mở bài'}</dd></div>
+        <div><dt>Lượt đã dùng</dt><dd>{attemptsUsed}{item.attempt_limit > 0 ? '/' + item.attempt_limit : ''}</dd></div>
+      </dl>
+      {latestScored?.result && <p className="activity-score">Điểm gần nhất {countFormat.format(latestScored.result.score)}/{countFormat.format(latestScored.result.max_score)}</p>}
+      <div className="row-actions">
+        {inProgress && <ButtonLink to={'/student/attempt/' + inProgress.id}><Play size={16} />Tiếp tục làm</ButtonLink>}
+        {!inProgress && !notOpen && !closed && !limited && <Button disabled={start.isPending} onClick={() => {
+          start.reset(); if (configurable) setCurrent(item); else startActivity(item);
+        }}><Play size={16} />{latest ? 'Làm lượt mới' : 'Bắt đầu làm'}</Button>}
+        {latest && <TextLink to={'/student/attempt/' + latest.id}>{latest.result ? 'Xem kết quả' : 'Xem lượt đã nộp'}</TextLink>}
+        {latestScored && latestScored.id !== latest?.id && <TextLink to={'/student/attempt/' + latestScored.id}>Xem điểm gần nhất</TextLink>}
+      </div>
+    </Panel>;
   }
   return <div className="page">
     <PageHeading title={activities[kind]}>{summaries[kind]}</PageHeading>
     <ErrorBox error={data.error ?? history.error ?? (!current ? start.error : null)} retry={data.error ? () => void data.refetch() : undefined} />
     {data.isPending && <Loading />}
     {data.isSuccess && !list.length && <Panel><Empty icon={Icon} title={cardEmpty[kind]}>Quay lại khi giáo viên công bố bài cho lớp.</Empty></Panel>}
-    <div className="cards-grid">
-      {list.map((item) => {
-        const historyEntries = history.data?.filter((entry) => entry.activity_id === item.id) ?? [];
-        const inProgress = historyEntries.find((entry) => entry.status === 'working');
-        const latest = historyEntries.find((entry) => entry.status === 'submitted');
-        const notOpen = +new Date(item.opens_at) > Date.now();
-        const closed = item.closes_at !== null && +new Date(item.closes_at) <= Date.now() && !item.allow_late;
-        const limited = Boolean(item.attempt_limit && historyEntries.length >= item.attempt_limit);
-        const configurable = item.kind === 'practice' && item.mode === 'random' && !item.has_recipe && !item.item_count;
-        return <Panel className="student-activity" key={item.id} icon={Icon} title={item.title}
-          action={<Status tone={inProgress ? 'info' : notOpen ? 'info' : closed ? 'neutral' : latest?.result?.completed ? 'success' : 'neutral'}>
-            {inProgress ? 'Đang làm' : notOpen ? 'Sắp mở' : closed ? 'Đã đóng' : latest?.result?.completed ? 'Đã hoàn thành' : 'Đang mở'}
-          </Status>}>
-          {item.description && <p>{item.description}</p>}
-          <dl className="details-grid">
-            <div><dt>Mở bài</dt><dd>{date(item.opens_at)}</dd></div>
-            {item.closes_at && <div><dt>{kind === 'assignment' ? 'Hạn nộp' : 'Đóng bài'}</dt><dd>{date(item.closes_at)}</dd></div>}
-            <div><dt>Thời lượng</dt><dd>{item.duration_minutes ? item.duration_minutes + ' phút' : 'Theo lịch mở bài'}</dd></div>
-            <div><dt>Lượt đã dùng</dt><dd>{historyEntries.length}{item.attempt_limit > 0 ? '/' + item.attempt_limit : ''}</dd></div>
-          </dl>
-          <div className="row-actions">
-            {inProgress && <ButtonLink to={'/student/attempt/' + inProgress.id}><Play size={16} />Tiếp tục làm</ButtonLink>}
-            {!inProgress && !notOpen && !closed && !limited && <Button disabled={start.isPending} onClick={() => {
-              start.reset(); if (configurable) setCurrent(item); else startActivity(item);
-            }}><Play size={16} />{latest ? 'Làm lượt mới' : 'Bắt đầu làm'}</Button>}
-            {latest && <TextLink to={'/student/attempt/' + latest.id}>Xem lượt đã nộp</TextLink>}
-          </div>
-        </Panel>;
-      })}
-    </div>
+    {blocks.length > 0 && <div className="cards-grid student-activity-list">{blocks.map(({ content }) => content)}</div>}
     {current && <PracticeOptions item={current} close={() => { if (!start.isPending) setCurrent(null); }}
       pending={start.isPending} error={start.error} onStart={(values) => startActivity(current, values)} />}
   </div>;
@@ -162,7 +187,7 @@ function HistoryRow({ item }: { item: HistoryEntry }) {
       {item.late ? ' · Nộp muộn' : ''}{item.submitted_at ? ' · ' + Math.max(0, Math.round((+new Date(item.submitted_at) - +new Date(item.started_at)) / 60000)) + ' phút' : ''}</small></div>
     {item.result ? <Status tone={item.result.pending ? 'warning' : 'success'}>
       {countFormat.format(item.result.score) + '/' + countFormat.format(item.result.max_score)}{item.result.pending ? ' · Chờ chấm' : ''}
-    </Status> : <Status tone="info">{item.status === 'working' ? 'Đang làm' : 'Đã nộp · chờ công bố điểm'}</Status>}
+    </Status> : <Status tone="info">{item.status === 'working' ? 'Đang làm' : item.awaiting_grade ? 'Chờ chấm tự luận' : 'Chờ công bố điểm'}</Status>}
     <TextLink to={'/student/attempt/' + item.id}>{item.status === 'working' ? 'Tiếp tục' : 'Xem lại'}</TextLink>
   </div>;
 }
