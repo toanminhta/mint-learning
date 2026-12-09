@@ -143,6 +143,13 @@ small { color: var(--muted); }
 .nav-overlay, .mobile-menu, .mobile-close { display: none; }
 .workspace-main { padding: 28px 29px 52px; margin-inline: auto; max-width: 1510px; }
 .workspace-main:focus { outline: none; }
+.class-announcement { max-width: 760px; margin: 0 auto 21px; padding: 14px; display: grid; grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: start; gap: 11px; background: var(--amber-soft); color: var(--ink);
+  border: 1px solid color-mix(in srgb,var(--warning) 55%,var(--line)); border-radius: var(--radius); box-shadow: var(--shadow); }
+.class-announcement > svg, .class-announcement small { color: var(--warning); }
+.class-announcement small { display: block; font-weight: 700; }
+.class-announcement h2 { font-size: 16px; margin: 1px 0 3px; overflow-wrap: anywhere; }
+.class-announcement p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .page { display: grid; align-content: start; gap: 18px; }
 .page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 22px; margin: 1px 0 2px; }
 .page-heading h1 { margin: 0 0 5px; line-height: 1.24; font-size: clamp(25px, 2.45vw, 35px); font-weight: 750; letter-spacing: -.047em; }
@@ -369,12 +376,23 @@ small { color: var(--muted); }
 .setup-panel { max-width: 620px; }
 .setup-panel p { margin-bottom: 8px; }
 
-.student-banner { color: #dce9fa; background: linear-gradient(112deg,#182d44,#2b5260); border-radius: 16px; padding: 24px; display: flex; justify-content: space-between; gap: 10px; align-items: center; overflow: hidden; }
-.student-banner h2 { color: #fff; font-size: clamp(22px,3.1vw,37px); font-weight: 800; letter-spacing: -.045em; }
-.student-banner p { margin: 4px 0 12px; }
-.student-banner .button { background: #b9f3dd; color: #19473d; }
-.student-banner-art { color: #b1f0dd; transform: rotate(-8deg); margin-inline: 20px; width: min(24%, 145px); height: auto; }
 .student-activity > :is(p,dl) { margin-bottom: 11px; }
+.practice-group { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.practice-group > summary { display: flex; cursor: pointer; align-items: center; gap: 9px; padding: 11px; list-style: none; }
+.practice-group > summary::-webkit-details-marker { display: none; }
+.practice-group-arrow { flex: 0 0 auto; color: var(--muted); }
+.practice-group[open] > summary .practice-group-arrow { transform: rotate(90deg); }
+.practice-group-name { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.practice-group-name small { color: var(--muted); }
+.student-activity-list > .practice-group { grid-column: 1 / -1; }
+.practice-group-progress { margin-inline-start: auto; flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.practice-group-progress.is-complete { color: var(--accent-text); font-weight: 700; }
+.practice-group-content { display: grid; gap: 10px; margin: 0 11px 11px; padding-left: 12px; border-left: 2px solid var(--line); }
+.practice-group-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.practice-group .activity-row:last-child { border-bottom: 0; }
+.practice-empty-group { color: var(--muted); font-size: 12px; padding: 7px 0; }
+.activity-score { color: var(--accent-text); font-weight: 700; margin: 4px 0 10px; }
+.score-delivery { margin-top: 13px; }
 .details-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(125px,1fr)); gap: 9px 12px; }
 .details-grid dt { color: var(--muted); font-size: 11px; }
 .details-grid dd { color: var(--ink); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-weight: 700; font-size: 12px; overflow-wrap: anywhere; }
