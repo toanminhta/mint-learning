@@ -23,6 +23,7 @@ export function TeacherActivities({ kind }: { kind: ActivityKind }) {
   const initialSource = params.get('source');
   const [editor, setEditor] = useState<{ existing: Activity | null; group?: PracticeGroup } | null>(null);
   const [groupEditor, setGroupEditor] = useState<PracticeGroup | 'new' | null>(null);
+  const [groupToDelete, setGroupToDelete] = useState<PracticeGroup | null>(null);
   const [moving, setMoving] = useState<Activity | null>(null);
   const [confirm, setConfirm] = useState<{ item: Activity; archive: boolean } | null>(null);
   const [progress, setProgress] = useState<Activity | null>(null);
@@ -34,6 +35,7 @@ export function TeacherActivities({ kind }: { kind: ActivityKind }) {
   const roster = useData<Roster>(['roster'], 'mint_roster', {}, kind === 'assignment');
   const publish = useRpcAction('mint_publish_activity', [['activities'], ['stats'], ['notifications']]);
   const archive = useRpcAction('mint_archive_activity', [['activities'], ['stats']]);
+  const deleteGroup = useRpcAction('mint_delete_practice_group', [['practice-groups'], ['activities']]);
   const release = useRpcAction('mint_release_results', [['activities'], ['teacher-attempts']]);
   const toast = useToast();
   const Icon = activityIcons[kind];
@@ -90,6 +92,7 @@ export function TeacherActivities({ kind }: { kind: ActivityKind }) {
           <div className="practice-group-tools">
             <Button variant="secondary" onClick={() => setEditor({ existing: null, group })}><Plus size={16} />Thêm bài con</Button>
             <Button variant="text" onClick={() => setGroupEditor(group)}>Đổi tên nhóm</Button>
+            <Button variant="text" onClick={() => { deleteGroup.reset(); setGroupToDelete(group); }}>Xóa nhóm</Button>
           </div>
           {children.length ? <div>{children.map(activityRow)}</div> : <p className="practice-empty-group">Chưa có bài trong nhóm.</p>}
         </PracticeGroupSection>;
@@ -113,6 +116,12 @@ export function TeacherActivities({ kind }: { kind: ActivityKind }) {
       saved={() => { setEditor(null); setParams({}); toast('Đã lưu bản nháp.'); }} />}
     {groupEditor && <GroupEditor group={groupEditor === 'new' ? null : groupEditor} defaultGrade={rooms[0]?.grade ?? 6}
       close={() => setGroupEditor(null)} saved={() => { setGroupEditor(null); toast('Đã lưu nhóm bài tự luyện.'); }} />}
+    {groupToDelete && <Confirm title="Xóa nhóm bài tự luyện" danger confirmLabel="Xóa nhóm" onClose={() => setGroupToDelete(null)}
+      pending={deleteGroup.isPending} error={deleteGroup.error} onConfirm={() => deleteGroup.mutate({ p_id: groupToDelete.id }, {
+        onSuccess: () => { setGroupToDelete(null); toast('Đã xóa nhóm bài tự luyện.'); },
+      })}>
+      Xóa nhóm “{groupToDelete.title}”? Các bài trong nhóm sẽ chuyển về danh sách bài tự luyện, giữ nguyên lượt làm và điểm.
+    </Confirm>}
     {moving && <MovePractice item={moving} groups={practiceGroups} close={() => setMoving(null)}
       saved={() => { setMoving(null); toast('Đã cập nhật nhóm bài.'); }} />}
     {confirm && <Confirm title={confirm.archive ? 'Lưu trữ bài' : 'Công bố cho lớp'} onClose={() => setConfirm(null)} error={action.error} pending={action.isPending}
