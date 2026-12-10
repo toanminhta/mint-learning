@@ -292,6 +292,29 @@ test('MinT Learning database, classroom scope and email outbox', async (t) => {
     assert.deepEqual(await call(ids.sameGrade,"mint_activities('practice')"),[]);
     await call(ids.teacher,'mint_move_practice($1,null)',[practice]);
     assert.equal((await studentList()).find((item)=>item.id===practice).practice_group_id,null);
+    await call(ids.teacher,'mint_move_practice($1,$2)',[practice,group]);
+    const draft=await activity('practice','Bản nháp trong nhóm',7,classA,version,{practice_group_id:group});
+    const archived=await activity('practice','Bài lưu trữ trong nhóm',7,classA,version,{practice_group_id:group});
+    await call(ids.teacher,'mint_archive_activity($1)',[archived]);
+
+    const deleteGroup='mint_delete_practice_group($1)';
+    await assert.rejects(call(null,deleteGroup,[group],'anon'),/permission denied/);
+    await assert.rejects(call(ids.student,deleteGroup,[group]),/không có quyền/);
+    await assert.rejects(call(ids.teacher2,deleteGroup,[group]),/ngoài phạm vi/);
+    await call(ids.teacher,deleteGroup,[otherGradeGroup]);
+    await call(ids.teacher,deleteGroup,[group]);
+
+    assert.deepEqual(await call(ids.teacher,'mint_practice_groups()'),[]);
+    assert.ok((await call(ids.teacher2,'mint_practice_groups()')).some((item)=>item.id===otherGroup));
+    const teacherActivities=await call(ids.teacher,"mint_activities('practice')");
+    assert.deepEqual([draft,archived,child].map((id)=>teacherActivities.find((item)=>item.id===id).state),
+      ['draft','archived','published']);
+    assert.equal((await db.query('select count(*)::int as remaining from mint.activities where practice_group_id=$1',[group])).rows[0].remaining,0);
+    const afterDeletion=await studentList();
+    assert.equal(afterDeletion.find((item)=>item.id===practice).practice_group_id,null);
+    assert.equal(afterDeletion.find((item)=>item.id===practice).submitted_count,1);
+    assert.equal(afterDeletion.find((item)=>item.id===child).practice_group_title,null);
+    assert.deepEqual(await call(ids.sameGrade,"mint_activities('practice')"),[]);
     assert.equal((await call(ids.student,'mint_attempt($1)',[attempt])).result.score,8.33);
   });
 
