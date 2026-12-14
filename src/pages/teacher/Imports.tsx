@@ -6,31 +6,18 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useForm } from 'react-hook-form';
-import { z } from 'zod';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { Button, Dialog, Empty, ErrorBox, Field, Loading, Notice, PageHeading, Panel, Stat, Status, TextLink, useToast } from '../../components/ui';
+import { Button, Dialog, Empty, ErrorBox, Loading, Notice, PageHeading, Panel, Stat, Status, TextLink, useToast } from '../../components/ui';
 import { useSession } from '../../features/authentication/session';
-import { acceptSource, parseFile } from '../../features/file-import/parser';
-import type { ParsedFile } from '../../features/file-import/parser';
+import { acceptSource } from '../../features/file-import/parser';
+import { BatchImport } from '../../features/file-import/BatchImport';
+import { MetadataFields, ReviewQuestions, reviewPayload, reviewRows } from '../../features/file-import/FileFields';
+import { batchLimit, initialMetadata, metadata, readSources, stageSource } from '../../features/file-import/source';
+import type { Metadata, Preview, UploadProgress } from '../../features/file-import/source';
 import { PermanentDelete, StorageCleanup } from '../../features/management/PermanentDelete';
 import { QuestionFields } from '../../features/file-import/QuestionFields';
-import { rpc, signedUrl, upload, useData, useRpcAction } from '../../lib/api';
-import { countFormat, date, difficulties, grades, purposes, subjects } from '../../lib/domain';
-import type { Activity, ClassRoom, FileVersion, ImportReview, QuestionData, SourceFile } from '../../lib/domain';
-
-type Preview = { key: string; file: File; data: ParsedFile | null; error: unknown };
-const metadata = z.object({
-  title: z.string().trim().min(1, 'Nhập tên đề.').max(140),
-  grade: z.enum(['6', '7', '8', '9']),
-  subject: z.enum(['science', 'physics', 'chemistry', 'biology']),
-  topic: z.string().trim().min(1, 'Nhập chủ đề.').max(100),
-  purpose: z.enum(['practice', 'exam', 'assignment', 'bank']),
-  difficulty: z.enum(['recognition', 'understanding', 'application', 'advanced']),
-  classes: z.array(z.string()).min(1, 'Chọn lớp được phép sử dụng.'),
-});
-type Metadata = z.infer<typeof metadata>;
-type Registration = { id: string; source_id: string; path: string };
+import { signedUrl, useData, useRpcAction } from '../../lib/api';
+import { countFormat, date, grades, subjects } from '../../lib/domain';
+import type { Activity, ClassRoom, FileVersion, ImportReview, SourceFile } from '../../lib/domain';
 
 export function FileBanner() {
   return <section className="file-banner">
@@ -50,7 +37,7 @@ export function FileBanner() {
   </section>;
 }
 const steps = [
-  { icon: Upload, title: 'Tải tệp lên', description: 'Chọn tài liệu và phạm vi lớp học.' },
+  { icon: Upload, title: 'Tải tệp lên', description: 'Chọn một hoặc nhiều tệp rồi đặt phạm vi lớp.' },
   { icon: FileSearch, title: 'Trích xuất câu hỏi', description: 'Đọc nội dung, phương án và đáp án có sẵn.' },
   { icon: ListChecks, title: 'Kiểm tra và duyệt', description: 'Sửa nội dung và xác nhận trước khi lưu.' },
   { icon: BookOpenCheck, title: 'Công bố cho lớp', description: 'Chọn thời điểm học sinh có thể bắt đầu.' },
@@ -101,25 +88,30 @@ export default function Imports() {
     if (reading) return;
     setReadError(null);
     const all = Array.from(files);
-    if (all.length > (replacement ? 1 : 5)) { setReadError(new Error('Chọn tối đa ' + (replacement ? 'một tệp thay thế.' : '5 tệp mỗi lần.'))); return; }
+    const previous = canSave && !replacement && !replaceFile ? previews : [];
+    if (previous.length + all.length > (replacement ? 1 : batchLimit)) {
+      setReadError(new Error('Chọn tối đa ' + (replacement ? 'một tệp thay thế.' : batchLimit + ' tệp mỗi lần.')));
+      return;
+    }
     if (!all.length) return;
     setReading(true);
     try {
-      const batch: Preview[] = [];
-      for (const file of all) {
-        const key = crypto.randomUUID();
-        try { batch.push({ key, file, data: await parseFile(file, replacement?.difficulty), error: null }); }
-        catch (error) { batch.push({ key, file, data: null, error }); }
-      }
+      const batch = [...previous, ...await readSources(all, replacement)];
+      if (batch.length > 1 && canSave) window.scrollTo(0, 0);
       setPreviews(batch);
       setReplaceFile(replacement);
-      if (replacement && batch[0]?.data && canSave) setSelected(batch[0]);
+      if (replacement && batch[0]?.data?.items.length && canSave) setSelected(batch[0]);
     } finally { setReading(false); }
   }
   function choose(source: SourceFile | null = null) {
     replace.current = source;
     const picker = input.current;
     if (picker) { picker.multiple = !source; picker.click(); }
+  }
+  if (canSave && previews.length > 1 && !replaceFile) {
+    if (rooms.isPending) return <Loading label="Đang tải danh sách lớp" />;
+    if (!rooms.data && rooms.error) return <ErrorBox error={rooms.error} retry={() => void rooms.refetch()} />;
+    return <BatchImport previews={previews} rooms={activeRooms} close={() => setPreviews([])} />;
   }
   return <div className="page import-page">
     <PageHeading title="Kho đề tải lên" action={<Button onClick={() => choose()} disabled={busy}><Plus size={19} />Tải tệp lên</Button>}>
@@ -146,10 +138,10 @@ export default function Imports() {
             onDrop={(event) => { event.preventDefault(); setDrop(false); if (!busy) void read(event.dataTransfer.files); }}>
             <span className="drop-icon"><CloudUpload size={28} strokeWidth={1.65} /></span>
             <h3>{reading ? 'Đang đọc tài liệu…' : 'Kéo và thả tệp vào đây'}</h3>
-            <p>hoặc chọn tệp từ thiết bị của bạn</p>
+            <p>{canSave ? 'hoặc chọn nhiều tệp để lưu và duyệt cùng lúc' : 'hoặc chọn tệp từ thiết bị của bạn'}</p>
             <Button variant="secondary" onClick={() => choose()} disabled={busy}><Upload size={16} />Chọn tệp</Button>
             <div className="format-row">{['DOCX', 'PDF', 'XLSX', 'CSV', 'TXT', 'JSON'].map((type) => <span key={type}>{type}</span>)}</div>
-            <small>Tối đa 10 MB mỗi tệp</small>
+            <small>Tối đa {batchLimit} tệp mỗi lần · 10 MB mỗi tệp</small>
           </div>
           {!canSave && <p className="local-note"><ShieldCheck size={17} /><span>Đọc tệp trên thiết bị. <Link to="/login">Kết nối Supabase</Link> để lưu và công bố.</span></p>}
           <ErrorBox error={readError ?? rooms.error} />
@@ -157,9 +149,9 @@ export default function Imports() {
           {previews.map((preview) => <div className="file-preview" key={preview.key}>
             <div className="file-preview-head"><span className="row-file-icon"><FileText size={20} /></span><div><b>{preview.file.name}</b>
               {preview.data && <small>{preview.data.items.length} mục phát hiện · {preview.data.items.filter(({ data }) => data.issues.length).length} mục cần đối chiếu</small>}</div>
-              {canSave && preview.data && <Button className="preview-save" variant="secondary" onClick={() => setSelected(preview)}>
+              {canSave && !!preview.data?.items.length && <Button className="preview-save" variant="secondary" disabled={reading} onClick={() => setSelected(preview)}>
                 <FolderOpen size={17} />{replaceFile ? 'Lưu phiên bản' : 'Phân loại và lưu'}</Button>}
-              <Button className="preview-remove" variant="text" aria-label={'Bỏ ' + preview.file.name} onClick={() => setPreviews((items) => items.filter((item) => item.key !== preview.key))}><X size={17} /></Button>
+              <Button className="preview-remove" variant="text" disabled={reading} aria-label={'Bỏ ' + preview.file.name} onClick={() => setPreviews((items) => items.filter((item) => item.key !== preview.key))}><X size={17} /></Button>
             </div>
             <ErrorBox error={preview.error} />
             {preview.data && <>
@@ -266,63 +258,25 @@ function SaveImport({ preview, rooms, replacement, close, onSaved }: {
   preview: Preview; rooms: ClassRoom[]; replacement: SourceFile | null; close: () => void; onSaved: () => Promise<void>;
 }) {
   const navigate = useNavigate();
-  const saved = useRef<Registration | null>(null);
-  const sourceUploaded = useRef(false);
-  const imagePaths = useRef(new Map<string, string>());
-  const form = useForm<Metadata>({ resolver: zodResolver(metadata), defaultValues: {
-    title: preview.file.name.replace(/\.[^.]+$/, '').slice(0, 140), grade: String(replacement?.grade ?? rooms[0]?.grade ?? 6) as Metadata['grade'],
-    subject: replacement?.subject ?? 'science', topic: replacement?.topic ?? '', purpose: replacement?.purpose ?? 'practice',
-    difficulty: replacement?.difficulty ?? 'recognition', classes: replacement?.classes.map((item) => item.id) ?? [],
-  } });
-  const grade = form.watch('grade');
-  const save = useMutation({ mutationFn: async (details: Metadata) => {
-    if (!preview.data) throw new Error('Không có kết quả trích xuất.');
-    if (!saved.current) saved.current = await rpc<Registration>('mint_register_file', {
-      p_name: preview.file.name, p_title: details.title, p_grade: Number(details.grade), p_subject: details.subject, p_topic: details.topic,
-      p_purpose: details.purpose, p_difficulty: details.difficulty, p_size: preview.file.size, p_classes: details.classes, p_replace: replacement?.id ?? null,
-    });
-    const record = saved.current;
-    if (!sourceUploaded.current) {
-      await upload('mint-source', record.path, preview.file, 'application/octet-stream', true);
-      sourceUploaded.current = true;
-    }
-    const referenced = new Set(preview.data.items.flatMap((item) => item.data.assets));
-    for (const token of referenced) {
-      const blob = preview.data.images.get(token);
-      if (!blob || imagePaths.current.has(token)) continue;
-      const path = record.id + '/' + crypto.randomUUID() + (blob.type === 'image/png' ? '.png' : '.jpg');
-      await upload('mint-assets', path, blob, blob.type);
-      imagePaths.current.set(token, path);
-    }
-    const items = preview.data.items.map((item) => ({ ...item, data: {
-      ...item.data, difficulty: item.data.difficulty === (replacement?.difficulty ?? 'recognition') ? details.difficulty : item.data.difficulty,
-      assets: item.data.assets.flatMap((asset) => imagePaths.current.get(asset) ?? []),
-    } }));
-    await rpc('mint_stage_file', { p_version: record.id, p_items: items, p_warnings: preview.data.warnings });
-    return record.id;
-  }, onSuccess: async (id) => { await onSaved(); navigate('/teacher/imports/' + id); } });
+  const progress = useRef<UploadProgress>({});
+  const [details, setDetails] = useState(() => initialMetadata(preview.file, rooms, replacement));
+  const [validate, setValidate] = useState(false);
+  const save = useMutation({
+    mutationFn: (details: Metadata) => stageSource(preview, details, progress.current, replacement),
+    onSuccess: async (id) => { await onSaved(); navigate('/teacher/imports/' + id); },
+  });
   return <Dialog title={replacement ? 'Lưu phiên bản thay thế' : 'Phân loại tệp nguồn'} close={() => { if (!save.isPending) close(); }} wide>
-    <form className="stack" onSubmit={form.handleSubmit((values) => save.mutate(values))}>
+    <form className="stack" onSubmit={(event) => {
+      event.preventDefault();
+      setValidate(true);
+      const parsed = metadata.safeParse(details);
+      if (parsed.success && !save.isPending) save.mutate(parsed.data);
+    }}>
       <p className="form-file-label"><FileText size={18} />{preview.file.name}</p>
-      {replacement ? <Notice>Phiên bản mới dùng thông tin phân loại và phạm vi lớp của “{replacement.title}”. Các đề đang công bố giữ nội dung hiện có.</Notice> : <>
-        {!rooms.length && <Notice>Tạo lớp trước khi lưu tệp. <Link to="/teacher/classes">Mở quản lý lớp</Link></Notice>}
-        <Field label="Tên đề" hint={form.formState.errors.title?.message}><input {...form.register('title')} /></Field>
-        <div className="form-grid two">
-          <Field label="Khối"><select {...form.register('grade', { onChange: () => form.setValue('classes', []) })}>
-            {grades.map((value) => <option value={value} key={value}>Khối {value}</option>)}</select></Field>
-          <Field label="Môn học"><select {...form.register('subject')}>{Object.entries(subjects).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></Field>
-        </div>
-        <Field label="Chủ đề" hint={form.formState.errors.topic?.message}><input placeholder="Nhập chủ đề của tài liệu" {...form.register('topic')} /></Field>
-        <div className="form-grid two">
-          <Field label="Loại đề"><select {...form.register('purpose')}>{Object.entries(purposes).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></Field>
-          <Field label="Độ khó mặc định"><select {...form.register('difficulty')}>{Object.entries(difficulties).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></Field>
-        </div>
-        <fieldset className="fieldset"><legend>Phạm vi lớp được sử dụng</legend><div className="check-grid">
-          {rooms.filter((room) => String(room.grade) === grade).map((room) => <label className="check-option" key={room.id}>
-            <input type="checkbox" value={room.id} {...form.register('classes')} />{room.name}</label>)}
-          {!rooms.some((room) => String(room.grade) === grade) && <small>Chưa có lớp trong khối này.</small>}
-        </div>{form.formState.errors.classes && <small className="form-error">{form.formState.errors.classes.message}</small>}</fieldset>
-      </>}
+      {replacement ? <Notice>Phiên bản mới dùng thông tin phân loại và phạm vi lớp của “{replacement.title}”. Các đề đang công bố giữ nội dung hiện có.</Notice>
+        : <fieldset className="stack" disabled={save.isPending || (save.isError && Boolean(progress.current.record))}>
+          <MetadataFields value={details} change={setDetails} rooms={rooms} validate={validate} />
+        </fieldset>}
       <ErrorBox error={save.error} />
       <div className="form-actions"><Button variant="secondary" onClick={close} disabled={save.isPending}>Quay lại</Button>
         <Button type="submit" disabled={save.isPending || (!rooms.length && !replacement)}>{save.isPending ? 'Đang tải lên…' : 'Lưu và mở bản duyệt'}<ArrowRight size={17} /></Button></div>
@@ -336,7 +290,7 @@ export function ImportReviewPage({ version }: { version: string }) {
     {query.data && <ImportReviewEditor key={query.data.file.id} data={query.data} />}</div>;
 }
 function ImportReviewEditor({ data }: { data: ImportReview }) {
-  const [items, setItems] = useState(() => data.items.map((item) => ({ ...item, include: item.disposition !== 'skipped' })));
+  const [items, setItems] = useState(() => reviewRows(data.items));
   const [confirming, setConfirming] = useState(false);
   const [saved, setSaved] = useState(data.file.status === 'approved');
   const save = useRpcAction<number>('mint_confirm_file', [['files'], ['questions'], ['file-review', data.file.id]]);
@@ -344,7 +298,7 @@ function ImportReviewEditor({ data }: { data: ImportReview }) {
   const status = saved ? 'approved' : data.file.status;
   const draft = status === 'review' && !data.source.archived_at;
   const included = items.filter((item) => item.include).length;
-  function update(id: string, draft: QuestionData) { setItems((current) => current.map((item) => item.id === id ? { ...item, draft } : item)); }
+  const [uploading, setUploading] = useState(false);
   return <>
     <TextLink to="/teacher/imports">Về kho đề tải lên</TextLink>
     <PageHeading title={data.source.title} action={<Status tone={statuses[status].tone}>{statuses[status].label}</Status>}>
@@ -356,15 +310,8 @@ function ImportReviewEditor({ data }: { data: ImportReview }) {
         {data.source.purpose !== 'bank' && <TextLink to={'/teacher/' + data.source.purpose + '?source=' + data.file.id}>Tạo bài cho lớp</TextLink>}</div>
     </Panel>}
     {draft && <Panel title="Duyệt câu hỏi" description={included + ' / ' + items.length + ' mục được chọn. Có thể bỏ qua mục đọc sai và chỉnh đáp án còn thiếu.'} icon={ListChecks}
-      action={<Button disabled={!included} onClick={() => { save.reset(); setConfirming(true); }}><Check size={18} />Xác nhận duyệt</Button>}>
-      {items.map((item) => <details className="question-disclosure" key={item.id}>
-        <summary><span>{item.source_label}</span><span className="question-preview-text">{item.draft.prompt || 'Nội dung cần kiểm tra'}</span>
-          <Status tone={!item.include ? 'neutral' : item.draft.issues.length ? 'warning' : 'info'}>{!item.include ? 'Bỏ qua' : item.draft.issues.length ? 'Cần kiểm tra' : 'Được chọn'}</Status><ChevronDown size={16} /></summary>
-        <label className="check-option review-include"><input type="checkbox" checked={item.include} onChange={(event) => {
-          setItems((old) => old.map((row) => row.id === item.id ? { ...row, include: event.target.checked } : row));
-        }} />Lưu câu này</label>
-        <QuestionFields value={item.draft} change={(next) => update(item.id, next)} versionId={data.file.id} />
-      </details>)}
+      action={<Button disabled={!included || uploading} onClick={() => { save.reset(); setConfirming(true); }}><Check size={18} />Xác nhận duyệt</Button>}>
+      <fieldset disabled={uploading}><ReviewQuestions items={items} version={data.file.id} change={setItems} onUploading={setUploading} /></fieldset>
     </Panel>}
     {!draft && !saved && <Panel title="Trạng thái trích xuất" icon={CircleHelp}><Empty icon={FileSearch} title={status === 'uploading' ? 'Tệp chưa tải đầy đủ' : 'Chưa có bản duyệt'}>
       Kiểm tra các thông báo trên và tải lại tệp ở kho đề nếu cần.
@@ -372,9 +319,7 @@ function ImportReviewEditor({ data }: { data: ImportReview }) {
     {confirming && <Dialog title="Xác nhận lưu câu hỏi" close={() => { if (!save.isPending) setConfirming(false); }}>
       <p>Lưu {included} câu vào ngân hàng. Bạn sẽ chọn lớp và thời điểm trong bước công bố bài.</p>
       <ErrorBox error={save.error} /><div className="form-actions"><Button variant="secondary" disabled={save.isPending} onClick={() => setConfirming(false)}>Kiểm tra lại</Button>
-      <Button disabled={save.isPending} onClick={() => save.mutate({ p_version: data.file.id, p_review: items.map((item) => ({
-        id: item.id, include: item.include, data: item.draft,
-      })) }, { onSuccess: (count) => { setSaved(true); setConfirming(false); toast('Đã duyệt ' + count + ' câu hỏi.'); } })}>{save.isPending ? 'Đang lưu…' : 'Duyệt và lưu'}</Button></div>
+      <Button disabled={save.isPending} onClick={() => save.mutate(reviewPayload(data.file.id, items), { onSuccess: (count) => { setSaved(true); setConfirming(false); toast('Đã duyệt ' + count + ' câu hỏi.'); } })}>{save.isPending ? 'Đang lưu…' : 'Duyệt và lưu'}</Button></div>
     </Dialog>}
   </>;
 }
