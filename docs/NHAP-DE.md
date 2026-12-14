@@ -2,6 +2,15 @@
 
 Chọn **Mẫu Word** hoặc **Mẫu Excel** trong Kho đề tải lên. Mỗi tệp tối đa 10 MB và 500 câu nhận diện được. PDF tối đa 200 trang.
 
+## Nhập nhiều đề cùng lúc
+
+1. Trong **Kho đề tải lên**, chọn hoặc kéo thả từ 2 đến 10 tệp. Chọn **Thêm tệp** nếu còn thiếu.
+2. Chọn từng đề trong danh sách để sửa tên và chủ đề được điền theo tên tệp. Chọn khối, môn, loại đề, độ khó mặc định và lớp. Nếu các đề dùng chung những thông tin này, chọn **Áp dụng cho các tệp khác**. Thao tác này giữ nguyên tên và chủ đề riêng của từng đề.
+3. Bấm **Lưu và duyệt** để lưu các tệp đã đủ thông tin và mở bản duyệt của chúng. Số trong ngoặc là số tệp sẽ lưu. Có thể **Lưu riêng tệp này** nếu cần. Tệp hỏng hoặc chưa chọn lớp không cản các tệp khác.
+4. Chọn từng đề, mở câu để đối chiếu, sửa đáp án hoặc bỏ chọn **Lưu câu này**. Có thể chuyển qua lại giữa các đề trong danh sách mà vẫn giữ chỉnh sửa.
+5. Chọn **Lưu vào ngân hàng**, bỏ chọn những tệp cần xem lại rồi xác nhận. Nút **Duyệt riêng tệp này** chỉ duyệt đề đang mở. Các đề còn chờ duyệt có thể mở lại từ kho. Hãy duyệt các chỉnh sửa muốn giữ trước khi rời trang.
+6. Nếu có lỗi, chọn tệp báo **Cần xử lý** để sửa và thử lại. Tệp đã duyệt vẫn nằm trong ngân hàng. Sau khi hoàn tất, giáo viên tạo và công bố bài cho lớp ở bước riêng.
+
 ## Word, PDF có văn bản và TXT
 
 Bắt đầu mỗi câu bằng `Câu 1.` hoặc `Question 1.`. Sang dòng cho các phương án `A.` đến `D.`. Dùng một dòng `Đáp án: B` cho đáp án và một dòng `Lời giải:` cho nội dung đã có. Với dạng khác, thêm dòng `Dạng câu:` cùng tên dạng ở danh sách dưới đây. Tệp TXT cần UTF-8.
