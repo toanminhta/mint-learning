@@ -7,8 +7,9 @@ import { difficulties, questionKinds } from '../../lib/domain';
 import type { Difficulty, Kind, QuestionData } from '../../lib/domain';
 import { decodeAnswer, encodeAnswer } from './parser';
 
-export function QuestionFields({ value, change, versionId, images }: {
+export function QuestionFields({ value, change, versionId, images, onUploading }: {
   value: QuestionData; change: (value: QuestionData) => void; versionId?: string; images?: Map<string, Blob>;
+  onUploading?: (busy: boolean) => void;
 }) {
   const [error, setError] = useState<unknown>(null);
   const [uploading, setUploading] = useState(false);
@@ -61,12 +62,12 @@ export function QuestionFields({ value, change, versionId, images }: {
           const file = event.target.files?.[0];
           event.target.value = '';
           if (!file) return;
-          setError(null); setUploading(true);
+          setError(null); setUploading(true); onUploading?.(true);
           void cleanImage(file).then(async ({ data, extension }) => {
             const path = versionId + '/' + crypto.randomUUID() + '.' + extension;
             await upload('mint-assets', path, data, data.type);
             update({ assets: [...value.assets, path] });
-          }).catch(setError).finally(() => setUploading(false));
+          }).catch(setError).finally(() => { setUploading(false); onUploading?.(false); });
         }} />
     </label>}
     <ErrorBox error={error} />

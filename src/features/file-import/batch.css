@@ -1,0 +1,59 @@
+.batch-page { gap: 14px; }
+.batch-top, .batch-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 7px; }
+.batch-top > .button { min-height: 32px; padding-block: 5px; }
+.batch-top > .button-text { margin-left: -7px; }
+.batch-page .page-heading { flex-wrap: wrap; }
+.batch-page .page-heading h1 { font-size: clamp(24px, 2.1vw, 32px); }
+.batch-layout { display: grid; grid-template-columns: minmax(224px, 29%) minmax(0, 1fr); gap: 16px; align-items: start; }
+.batch-list { position: sticky; top: 80px; padding: 13px; }
+.batch-list h2 { font-weight: 700; font-size: 14px; margin: 0 4px 12px; display: flex; align-items: center; gap: 8px; }
+.batch-list h2 span { display: inline-grid; place-content: center; font-size: 11px; min-width: 22px; height: 22px; border-radius: 12px; color: var(--accent-text); background: var(--mint-soft); }
+.batch-scroll { display: grid; gap: 6px; max-height: calc(100svh - 168px); overflow-y: auto; padding: 3px; margin: -3px; }
+.batch-row { display: flex; align-items: center; padding-right: 4px; border: 1px solid transparent; border-radius: 10px; }
+.batch-row:hover { background: var(--surface-soft); }
+.batch-row[data-active="true"] { border-color: var(--accent); background: var(--mint-soft); }
+.batch-row > button:first-child { display: flex; flex: 1; align-items: center; gap: 11px; text-align: left; padding: 11px 4px 11px 10px; border-radius: 9px; }
+.batch-row .icon-button { height: 30px; width: 30px; flex-shrink: 0; }
+.batch-row .icon-button:hover { color: var(--danger); background: var(--danger-soft); }
+.batch-index { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; font-size: 12px; font-weight: 700; background: var(--surface-soft); color: var(--muted); }
+.batch-row[data-active="true"] .batch-index { color: var(--surface); background: var(--accent); }
+.batch-summary { display: grid; gap: 2px; flex: 1; }
+.batch-summary b, .batch-summary small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-summary b { font-size: 13px; }
+.batch-summary small { font-size: 11px; }
+.batch-summary small span { color: var(--warning); }
+.batch-summary .status { justify-self: start; padding: 2px 0; background: transparent; }
+.batch-detail .panel-heading { flex-wrap: wrap; }
+.batch-detail .panel-title p, .batch-detail .form-note, .batch-confirm { overflow-wrap: anywhere; }
+.batch-detail .notice, .batch-detail .inline-error { margin-bottom: 10px; }
+.batch-detail .field :is(input,select,textarea):disabled { opacity: .72; }
+.batch-detail .field > small:not(.question-fields small) { color: var(--danger); }
+.batch-actions { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.batch-actions > .button-secondary { margin-left: auto; }
+.batch-prompts li { display: flex; align-items: baseline; gap: 9px; padding-block: 10px; border-top: 1px solid var(--line); font-size: 12px; }
+.batch-prompts li > :first-child { color: var(--muted); font-weight: 600; }
+.batch-prompts li > :nth-child(2) { flex: 1; overflow-wrap: anywhere; }
+.batch-confirm { display: flex; align-items: center; padding-block: 10px; gap: 11px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.batch-confirm > span:first-of-type { flex: 1; }
+.batch-confirm b, .batch-confirm small { display: block; }
+.batch-confirm b { font-size: 13px; }
+.batch-confirm small { font-size: 11px; }
+.batch-result { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; color: var(--accent-text); margin-top: 15px; background: var(--mint-soft); padding: 11px; border-radius: 10px; font-size: 12px; }
+.batch-result a { margin-left: auto; }
+@media (max-width: 950px) {
+  .batch-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .batch-list { position: static; padding: 9px 12px; }
+  .batch-list h2 { margin-bottom: 7px; }
+  .batch-scroll { display: flex; overflow-x: auto; padding-bottom: 7px; }
+  .batch-row { flex: 0 0 177px; border-color: var(--line); }
+  .batch-row > button:first-child { gap: 6px; padding: 7px; }
+  .batch-index { width: 22px; height: 22px; }
+  .batch-summary b { font-size: 12px; }
+  .batch-summary small { font-size: 10px; }
+}
+@media (max-width: 480px) {
+  .batch-page .page-heading > .row-actions, .batch-page .page-heading .button { width: 100%; }
+  .batch-detail .form-grid.two { grid-template-columns: minmax(0, 1fr); }
+  .batch-detail .panel-heading > .button, .batch-actions .button { width: 100%; }
+  .batch-prompts li { gap: 5px; }
+}
